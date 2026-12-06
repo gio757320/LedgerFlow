@@ -142,6 +142,13 @@ input, select, textarea { font-family: inherit; font-size: 14px; }
   background: rgba(46,158,107,.1); color: var(--green);
   border-left-color: var(--green); font-weight: 600;
 }
+/* Client portal: ivory sidebar + cobalt active state (scoped so firm workspace keeps green) */
+body.client-portal #sidenav { background: #faf9f7; border-right-color: #e8e4de; }
+body.client-portal .nav-item:hover { background: #f0ede8; }
+body.client-portal .nav-item.active {
+  background: rgba(37,99,235,.08); color: #2563eb;
+  border-left-color: #2563eb;
+}
 .nav-item .icon { font-size: 16px; width: 20px; text-align: center; flex-shrink: 0; }
 .nav-item .badge {
   margin-left: auto; background: var(--red); color: #fff;
@@ -1004,6 +1011,9 @@ function showApp() {
   const navClientFooter = document.getElementById('nav-client-footer');
   if (navClientFooter) navClientFooter.hidden = STATE.isStaff;
 
+  // Scope client-portal styling (ivory sidebar, cobalt active)
+  document.body.classList.toggle('client-portal', !STATE.isStaff);
+
   // Client portal banner
   const banner = document.getElementById('client-portal-banner');
   if (banner) banner.hidden = STATE.isStaff;
@@ -1738,18 +1748,6 @@ async function renderClientPortalDashboard(container) {
         ${esc(c.full_name)}
       </div>
       <div style="flex:1"></div>
-      <!-- Upload document button -->
-      <label id="biz-upload-btn" style="
-        display:inline-flex;align-items:center;gap:7px;
-        background:#2563eb;color:#fff;border-radius:8px;
-        padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer;
-        transition:background .15s;white-space:nowrap;
-      " onmouseenter="this.style.background='#1d4ed8'" onmouseleave="this.style.background='#2563eb'">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        Upload document
-        <input type="file" id="doc-upload-input" style="display:none" multiple
-          accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
-      </label>
     </div>
 
     <!-- Portal body -->
@@ -1757,6 +1755,22 @@ async function renderClientPortalDashboard(container) {
 
       <!-- Upload progress banner -->
       <div id="doc-upload-progress" style="margin-bottom:0;min-height:0"></div>
+
+      <!-- Page title row -->
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px">
+        <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0;line-height:1.2">Business overview</h1>
+        <label id="biz-upload-btn-body" style="
+          display:inline-flex;align-items:center;gap:7px;
+          background:#2563eb;color:#fff;border-radius:8px;
+          padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer;
+          transition:background .15s;white-space:nowrap;
+        " onmouseenter="this.style.background='#1d4ed8'" onmouseleave="this.style.background='#2563eb'">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Upload document
+          <input type="file" id="doc-upload-input" style="display:none" multiple
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
+        </label>
+      </div>
 
       <!-- SECTION: Needs attention -->
       <div style="margin-bottom:24px">
@@ -1769,27 +1783,27 @@ async function renderClientPortalDashboard(container) {
         </div>
       </div>
 
-      <!-- SECTION: Financial snapshot -->
+      <!-- SECTION: Invoice summary -->
       <div style="margin-bottom:24px">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Financial snapshot</span>
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Invoice summary</span>
         </div>
         <div id="fin-snapshot" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
           <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
             <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Total Invoiced</div>
             <div id="snap-invoiced" style="font-size:22px;font-weight:700;color:#1a2535;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
-            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">this year</div>
+            <div id="snap-invoiced-sub" style="font-size:11px;color:#6b7a8f;margin-top:4px">this year</div>
           </div>
           <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
             <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Outstanding</div>
-            <div id="snap-outstanding" style="font-size:22px;font-weight:700;color:#d94f4f;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
-            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">unpaid invoices</div>
+            <div id="snap-outstanding" style="font-size:22px;font-weight:700;color:#1a2535;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
+            <div id="snap-outstanding-sub" style="font-size:11px;color:#6b7a8f;margin-top:4px">as of today</div>
           </div>
           <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
             <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Collected</div>
             <div id="snap-collected" style="font-size:22px;font-weight:700;color:#2e9e6b;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
-            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">paid this year</div>
+            <div id="snap-collected-sub" style="font-size:11px;color:#6b7a8f;margin-top:4px">this year</div>
           </div>
           <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
             <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Open Invoices</div>
@@ -1813,16 +1827,17 @@ async function renderClientPortalDashboard(container) {
         </div>
       </div>
 
-      <!-- SECTION: My Invoices -->
+      <!-- SECTION: My Invoices (dashboard preview — max 3 rows) -->
       <div style="margin-bottom:24px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
           <div style="display:flex;align-items:center;gap:8px">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-            <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">My invoices</span>
+            <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Recent invoices</span>
           </div>
-          <button class="btn" onclick="openNewInvoiceModal()" style="
-            background:#2563eb;color:#fff;font-size:12px;padding:6px 14px;border-radius:7px;
-          ">+ New Invoice</button>
+          <button onclick="navigateTo('invoices')" style="
+            background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;
+            padding:0;text-decoration:underline;text-underline-offset:3px;
+          ">View all invoices →</button>
         </div>
         <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;overflow:hidden" id="invoices-list">
           <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
@@ -1839,18 +1854,6 @@ async function renderClientPortalDashboard(container) {
           <span style="font-size:12px;color:#6b7a8f" id="billing-badge"></span>
         </div>
         <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;overflow:hidden" id="billing-list">
-          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
-        </div>
-      </div>
-
-      <!-- SECTION: Tasks -->
-      <div style="margin-bottom:24px">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">To-do list</span>
-          <span style="font-size:12px;color:#6b7a8f;margin-left:4px" id="tasks-badge"></span>
-        </div>
-        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:4px 18px" id="tasks-list">
           <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
         </div>
       </div>
@@ -2037,36 +2040,64 @@ async function renderClientPortalDashboard(container) {
     const { data: invs } = await sb.from('client_invoices')
       .select('*').eq('client_id', c.id).order('created_at', { ascending: false });
 
-    // Financial snapshot from invoice data
-    const thisYear = new Date().getFullYear();
+    // Invoice summary tiles
+    const today = new Date();
+    const thisYear = today.getFullYear();
+    // Period label: Jan–Dec YYYY (using the year the data actually covers)
+    const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const periodLabel = `Jan–Dec ${thisYear}`;
+    const todayLabel = `as of ${monthNames[today.getMonth()]} ${today.getDate()}`;
+
     const yearInvs = (invs || []).filter(inv => {
       const y = inv.issue_date ? new Date(inv.issue_date).getFullYear() : new Date(inv.created_at).getFullYear();
       return y === thisYear;
     });
     const totalInvoiced = yearInvs.reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
-    const outstanding = yearInvs.filter(inv => inv.status !== 'paid' && inv.status !== 'void').reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
+    // Outstanding = all unpaid/non-void regardless of year (what they owe today)
+    const outstandingInvs = (invs || []).filter(inv => inv.status !== 'paid' && inv.status !== 'void');
+    const outstanding = outstandingInvs.reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
+    // Overdue = outstanding AND past due_date
+    const hasOverdue = outstandingInvs.some(inv => inv.due_date && new Date(inv.due_date + 'T23:59:59') < today);
     const collected = yearInvs.filter(inv => inv.status === 'paid').reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
-    const openCount = (invs || []).filter(inv => inv.status !== 'paid' && inv.status !== 'void').length;
+    const openCount = outstandingInvs.length;
     const fmtAmt = (n) => n === 0 ? '—' : '$' + n.toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
-    const snap = { invoiced: document.getElementById('snap-invoiced'), outstanding: document.getElementById('snap-outstanding'), collected: document.getElementById('snap-collected'), openCount: document.getElementById('snap-open-count') };
+
+    const snap = {
+      invoiced: document.getElementById('snap-invoiced'),
+      outstanding: document.getElementById('snap-outstanding'),
+      collected: document.getElementById('snap-collected'),
+      openCount: document.getElementById('snap-open-count'),
+      invoicedSub: document.getElementById('snap-invoiced-sub'),
+      outstandingSub: document.getElementById('snap-outstanding-sub'),
+      collectedSub: document.getElementById('snap-collected-sub'),
+    };
     if (snap.invoiced) snap.invoiced.textContent = fmtAmt(totalInvoiced);
-    if (snap.outstanding) snap.outstanding.textContent = fmtAmt(outstanding);
+    if (snap.outstanding) {
+      snap.outstanding.textContent = fmtAmt(outstanding);
+      // Red only when overdue invoices exist
+      snap.outstanding.style.color = hasOverdue ? '#d94f4f' : '#1a2535';
+    }
     if (snap.collected) snap.collected.textContent = fmtAmt(collected);
     if (snap.openCount) snap.openCount.textContent = openCount || '0';
-    // Note: revenue breakdown from client_invoices only; no income ledger connected yet
+    // Set accurate period labels
+    if (snap.invoicedSub) snap.invoicedSub.textContent = periodLabel;
+    if (snap.collectedSub) snap.collectedSub.textContent = periodLabel;
+    if (snap.outstandingSub) snap.outstandingSub.textContent = todayLabel;
+
     if (totalInvoiced === 0 && invs && !invs.length) {
-      // No invoices at all — show honest source note
       ['snap-invoiced','snap-outstanding','snap-collected','snap-open-count'].forEach(id => {
         const el2 = document.getElementById(id); if (el2) el2.textContent = '—';
       });
     }
 
     if (!invs || !invs.length) {
-      el.innerHTML = '<div style="padding:28px;text-align:center;font-size:13px;color:#6b7a8f">No invoices yet. Click "New Invoice" to create one.</div>';
+      el.innerHTML = '<div style="padding:28px;text-align:center;font-size:13px;color:#6b7a8f">No invoices yet. Use "My Invoices" in the sidebar to create one.</div>';
       return;
     }
+    // Dashboard shows only 3 most-recent invoices; full list is on My Invoices page
+    const previewInvs = invs.slice(0, 3);
     const statusStyle = { draft:{ bg:'#f4f6f9', color:'#6b7a8f' }, sent:{ bg:'#fffbeb', color:'#c9963a' }, paid:{ bg:'#f0fdf8', color:'#2e9e6b' }, void:{ bg:'#fef2f2', color:'#d94f4f' } };
-    el.innerHTML = invs.map(inv => {
+    el.innerHTML = previewInvs.map(inv => {
       const st = statusStyle[inv.status] || { bg:'#f4f6f9', color:'#6b7a8f' };
       const due = inv.due_date ? new Date(inv.due_date + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' }) : '—';
       return `<div style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid #f0f0eb;flex-wrap:wrap">
