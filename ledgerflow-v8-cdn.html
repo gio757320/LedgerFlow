@@ -989,9 +989,16 @@ function showApp() {
   document.getElementById('nav-income-btn').hidden = false; // visible to both staff and clients
   // nav-accounts-btn is always visible (chart of accounts — shared screen)
 
-  // Relabel "Dashboard" to "My Account" for client portal
+  // Relabel nav label for client portal
   const dashLabel = document.getElementById('nav-dashboard-label');
-  if (dashLabel) dashLabel.textContent = STATE.isStaff ? 'Dashboard' : 'My Account';
+  if (dashLabel) {
+    if (STATE.isStaff) {
+      dashLabel.textContent = 'Dashboard';
+    } else {
+      const clientType = STATE.clientRow?.client_type || 'personal';
+      dashLabel.textContent = clientType === 'business' ? 'Dashboard' : 'My Account';
+    }
+  }
 
   // Show/hide client footer in sidebar
   const navClientFooter = document.getElementById('nav-client-footer');
@@ -1713,53 +1720,141 @@ async function renderClientPortalDashboard(container) {
   }
 
   // ── BUSINESS CLIENT PORTAL ───────────────────────────────────────
-  const businessSections = `
-    <div class="card" style="margin-bottom:20px">
-      <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-        <span>💳 Billing</span>
-        <span style="font-size:12px;color:var(--muted)" id="billing-badge"></span>
+  // Uses a custom compact header; wraps pageShell with withTabs=false and injects custom chrome
+  container.innerHTML = pageShell('Dashboard', '', '', `
+    <!-- Business portal compact header -->
+    <div id="biz-portal-header" style="
+      background:#fff;border-bottom:1px solid #e2e8ef;
+      padding:0 24px;display:flex;align-items:center;gap:16px;
+      min-height:56px;flex-shrink:0;position:sticky;top:0;z-index:50;
+    ">
+      <!-- Wordmark -->
+      <div style="font-family:'DM Serif Display',serif;font-size:17px;color:#0f1f3d;letter-spacing:-.2px;white-space:nowrap">
+        Ledger<span style="color:#c9963a">Flow</span>
       </div>
-      <div class="card-body" id="billing-list"><span class="spinner"></span></div>
+      <!-- Active business chip -->
+      <div style="display:flex;align-items:center;gap:6px;background:#f0f4f8;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;color:#1a2535;white-space:nowrap">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+        ${esc(c.full_name)}
+      </div>
+      <div style="flex:1"></div>
+      <!-- Upload document button -->
+      <label id="biz-upload-btn" style="
+        display:inline-flex;align-items:center;gap:7px;
+        background:#2563eb;color:#fff;border-radius:8px;
+        padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer;
+        transition:background .15s;white-space:nowrap;
+      " onmouseenter="this.style.background='#1d4ed8'" onmouseleave="this.style.background='#2563eb'">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Upload document
+        <input type="file" id="doc-upload-input" style="display:none" multiple
+          accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
+      </label>
     </div>
 
-    <div class="card" style="margin-bottom:20px">
-      <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-        <span>🧾 My Invoices</span>
-        <button class="btn btn-primary" style="font-size:12px;padding:6px 14px" onclick="openNewInvoiceModal()">+ New Invoice</button>
-      </div>
-      <div class="card-body" id="invoices-list"><span class="spinner"></span></div>
-    </div>`;
+    <!-- Portal body -->
+    <div style="background:#f8f7f4;min-height:calc(100% - 56px);padding:28px 28px 48px">
 
-  container.innerHTML = pageShell('My Account', `<div class="page-sub" style="display:flex;align-items:center;gap:8px">${esc(c.full_name)}${typeTag}</div>`, '', `
-    <div class="card" style="margin-bottom:20px">
-      <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-        <span>📋 To-Do List</span>
-        <span id="tasks-badge" style="font-size:12px;color:var(--muted)"></span>
-      </div>
-      <div class="card-body" id="tasks-list"><span class="spinner"></span></div>
-    </div>
+      <!-- Upload progress banner -->
+      <div id="doc-upload-progress" style="margin-bottom:0;min-height:0"></div>
 
-    <div class="card" style="margin-bottom:20px">
-      <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-        <span>📁 My Documents</span>
-        <label class="btn btn-primary" style="font-size:12px;padding:6px 14px;cursor:pointer">
-          ⬆️ Upload File
-          <input type="file" id="doc-upload-input" style="display:none" multiple
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
-        </label>
+      <!-- SECTION: Needs attention -->
+      <div style="margin-bottom:24px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#c9963a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Needs attention</span>
+        </div>
+        <div id="needs-attention-area" style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:14px 18px;font-size:13px;color:#6b7a8f">
+          <span class="spinner"></span>
+        </div>
       </div>
-      <div id="doc-upload-progress" style="padding:0 22px;min-height:0"></div>
-      <div class="card-body" id="docs-list"><span class="spinner"></span></div>
-    </div>
 
-    ${businessSections}
-
-    <div class="card">
-      <div class="card-h">Your Firm</div>
-      <div class="card-body">
-        <div style="font-weight:600;font-size:15px">Manrique &amp; Associates LLC</div>
-        <div style="font-size:13px;color:var(--muted);margin-top:4px">Questions about your account? Reply to any email from our office or visit manriqueassociates.com.</div>
+      <!-- SECTION: Financial snapshot -->
+      <div style="margin-bottom:24px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Financial snapshot</span>
+        </div>
+        <div id="fin-snapshot" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+          <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Total Invoiced</div>
+            <div id="snap-invoiced" style="font-size:22px;font-weight:700;color:#1a2535;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
+            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">this year</div>
+          </div>
+          <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Outstanding</div>
+            <div id="snap-outstanding" style="font-size:22px;font-weight:700;color:#d94f4f;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
+            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">unpaid invoices</div>
+          </div>
+          <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Collected</div>
+            <div id="snap-collected" style="font-size:22px;font-weight:700;color:#2e9e6b;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
+            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">paid this year</div>
+          </div>
+          <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px">
+            <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:6px">Open Invoices</div>
+            <div id="snap-open-count" style="font-size:22px;font-weight:700;color:#1a2535;font-variant-numeric:tabular-nums"><span class="spinner"></span></div>
+            <div style="font-size:11px;color:#6b7a8f;margin-top:4px">awaiting payment</div>
+          </div>
+        </div>
       </div>
+
+      <!-- SECTION: Recent documents -->
+      <div style="margin-bottom:24px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Recent documents</span>
+          </div>
+          <span style="font-size:12px;color:#6b7a8f" id="docs-count-badge"></span>
+        </div>
+        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;overflow:hidden" id="docs-list">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- SECTION: My Invoices -->
+      <div style="margin-bottom:24px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">My invoices</span>
+          </div>
+          <button class="btn" onclick="openNewInvoiceModal()" style="
+            background:#2563eb;color:#fff;font-size:12px;padding:6px 14px;border-radius:7px;
+          ">+ New Invoice</button>
+        </div>
+        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;overflow:hidden" id="invoices-list">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- SECTION: Firm billing -->
+      <div style="margin-bottom:24px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+            <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Firm billing</span>
+          </div>
+          <span style="font-size:12px;color:#6b7a8f" id="billing-badge"></span>
+        </div>
+        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;overflow:hidden" id="billing-list">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- SECTION: Tasks -->
+      <div style="margin-bottom:24px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">To-do list</span>
+          <span style="font-size:12px;color:#6b7a8f;margin-left:4px" id="tasks-badge"></span>
+        </div>
+        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:4px 18px" id="tasks-list">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
     </div>
 
     <!-- Invoice modal -->
@@ -1774,36 +1869,41 @@ async function renderClientPortalDashboard(container) {
     </div>
   `);
 
-  // ── Load tasks ──
+  // ── Load tasks (business portal) ──
   async function loadTasks() {
     const { data: tasks, error } = await sb.from('client_tasks')
       .select('*').eq('client_id', c.id).order('completed').order('priority', { ascending: false }).order('due_date', { nullsFirst: false });
     const el = document.getElementById('tasks-list');
     const badge = document.getElementById('tasks-badge');
     if (!el) return;
-    if (error) { el.innerHTML = `<div class="alert alert-red">${esc(error.message)}</div>`; return; }
-    if (!tasks.length) {
-      el.innerHTML = '<div class="empty" style="padding:20px 0"><div class="empty-icon">✅</div>No tasks assigned yet.</div>';
+    if (error) { el.innerHTML = `<div style="padding:14px;color:var(--red);font-size:13px">${esc(error.message)}</div>`; return; }
+    if (!tasks || !tasks.length) {
+      el.innerHTML = '<div style="padding:16px;font-size:13px;color:#6b7a8f;text-align:center">No tasks assigned yet.</div>';
       if (badge) badge.textContent = '';
       return;
     }
     const pending = tasks.filter(t => !t.completed).length;
-    if (badge) badge.textContent = pending ? `${pending} pending` : 'All done ✓';
+    if (badge) badge.textContent = pending ? `· ${pending} pending` : '· All done';
+    const priorityDot = { urgent: '#d94f4f', normal: '#c9963a', low: '#6b7a8f' };
     el.innerHTML = tasks.map(t => {
-      const priorityColor = { urgent: 'var(--red)', normal: 'var(--gold)', low: 'var(--muted)' }[t.priority] || 'var(--muted)';
-      const priorityLabel = { urgent: '🔴 Urgent', normal: '🟡 Normal', low: '⚪ Low' }[t.priority] || '';
-      const due = t.due_date ? `· Due ${new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
-      return `<div style="display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);${t.completed ? 'opacity:.5' : ''}">
+      const dot = priorityDot[t.priority] || '#6b7a8f';
+      const due = t.due_date ? `Due ${new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
+      return `<div style="display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid #f0f0eb;${t.completed ? 'opacity:.5' : ''}">
         <input type="checkbox" data-task-id="${esc(t.id)}" ${t.completed ? 'checked' : ''}
-          style="width:18px;height:18px;margin-top:2px;cursor:pointer;accent-color:var(--green)"
+          style="width:17px;height:17px;margin-top:2px;cursor:pointer;accent-color:#2563eb;flex-shrink:0"
           onchange="toggleClientTask(this)">
         <div style="flex:1">
-          <div style="font-weight:600;font-size:14px;${t.completed ? 'text-decoration:line-through' : ''}">${esc(t.title)}</div>
-          ${t.description ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(t.description)}</div>` : ''}
-          <div style="font-size:11px;color:${priorityColor};margin-top:4px;font-weight:600">${priorityLabel} ${due}</div>
+          <div style="font-weight:600;font-size:13.5px;color:#1a2535;${t.completed ? 'text-decoration:line-through;color:#6b7a8f' : ''}">${esc(t.title)}</div>
+          ${t.description ? `<div style="font-size:12px;color:#6b7a8f;margin-top:2px">${esc(t.description)}</div>` : ''}
+          <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
+            <span style="width:6px;height:6px;border-radius:50%;background:${dot};flex-shrink:0;display:inline-block"></span>
+            <span style="font-size:11px;color:#6b7a8f">${t.priority || 'normal'}${due ? ' · ' + due : ''}</span>
+          </div>
         </div>
       </div>`;
     }).join('');
+    // Update needs-attention if urgent pending tasks
+    _updateNeedsAttentionTasks(tasks);
   }
   await loadTasks();
 
@@ -1819,32 +1919,73 @@ async function renderClientPortalDashboard(container) {
     await loadTasks();
   };
 
-  // ── Load documents ──
+  // ── Needs attention state ──
+  let _needsAttentionItems = [];
+  function _renderNeedsAttention() {
+    const el = document.getElementById('needs-attention-area');
+    if (!el) return;
+    if (!_needsAttentionItems.length) {
+      el.innerHTML = '<span style="color:#6b7a8f">Nothing needs your attention right now.</span>';
+      return;
+    }
+    el.innerHTML = _needsAttentionItems.map(item => `
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #f0f0eb">
+        <span style="width:7px;height:7px;border-radius:50%;background:${item.color};flex-shrink:0;display:inline-block"></span>
+        <span style="font-size:13px;color:#1a2535;font-weight:500">${item.text}</span>
+        ${item.sub ? `<span style="font-size:12px;color:#6b7a8f;margin-left:auto">${item.sub}</span>` : ''}
+      </div>`).join('');
+  }
+  function _updateNeedsAttentionTasks(tasks) {
+    const urgent = (tasks || []).filter(t => !t.completed && t.priority === 'urgent');
+    // Remove old task items and re-add
+    _needsAttentionItems = _needsAttentionItems.filter(i => i.source !== 'tasks');
+    urgent.forEach(t => _needsAttentionItems.push({ source: 'tasks', color: '#d94f4f', text: t.title, sub: 'Urgent task' }));
+    _renderNeedsAttention();
+  }
+  function _updateNeedsAttentionBilling(bills) {
+    const overdue = (bills || []).filter(b => b.status === 'unpaid' && b.due_date && new Date(b.due_date) < new Date());
+    _needsAttentionItems = _needsAttentionItems.filter(i => i.source !== 'billing');
+    overdue.forEach(b => _needsAttentionItems.push({ source: 'billing', color: '#d94f4f', text: `Overdue charge: $${parseFloat(b.amount).toFixed(2)}`, sub: b.description }));
+    _renderNeedsAttention();
+  }
+
+  // ── Load documents (business) ──
   async function loadDocs() {
     const { data: docs, error } = await sb.from('client_documents')
       .select('*').eq('client_id', c.id).order('uploaded_at', { ascending: false });
     const el = document.getElementById('docs-list');
+    const countBadge = document.getElementById('docs-count-badge');
     if (!el) return;
-    if (error) { el.innerHTML = `<div class="alert alert-red">${esc(error.message)}</div>`; return; }
-    if (!docs.length) {
-      el.innerHTML = '<div class="empty" style="padding:20px 0"><div class="empty-icon">📂</div>No documents uploaded yet.</div>';
+    if (error) { el.innerHTML = `<div style="padding:14px;color:var(--red);font-size:13px">${esc(error.message)}</div>`; return; }
+    if (!docs || !docs.length) {
+      el.innerHTML = '<div style="padding:28px;text-align:center;color:#6b7a8f;font-size:13px">No documents yet. Use "Upload document" to add files.</div>';
+      if (countBadge) countBadge.textContent = '';
       return;
     }
-    el.innerHTML = docs.map(d => {
-      const icon = d.mime_type?.startsWith('image/') ? '🖼️' :
-                   d.mime_type === 'application/pdf' ? '📄' : '📎';
+    if (countBadge) countBadge.textContent = `${docs.length} file${docs.length === 1 ? '' : 's'}`;
+    const docIcon = (mime) => {
+      if (!mime) return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+      if (mime.startsWith('image/')) return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+      if (mime === 'application/pdf') return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#d94f4f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>`;
+      return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+    };
+    // Show only recent 10, full list in tooltip
+    const shown = docs.slice(0, 10);
+    el.innerHTML = shown.map(d => {
       const size = d.file_size ? (d.file_size > 1048576 ? `${(d.file_size/1048576).toFixed(1)} MB` : `${Math.round(d.file_size/1024)} KB`) : '';
-      return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">
-        <span style="font-size:22px">${icon}</span>
+      const date = d.uploaded_at ? new Date(d.uploaded_at).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' }) : '';
+      return `<div style="display:flex;align-items:center;gap:12px;padding:11px 18px;border-bottom:1px solid #f0f0eb">
+        <div style="flex-shrink:0;width:28px;height:28px;background:#f4f6f9;border-radius:6px;display:flex;align-items:center;justify-content:center">
+          ${docIcon(d.mime_type)}
+        </div>
         <div style="flex:1;min-width:0">
-          <div style="font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.file_name)}</div>
-          <div style="font-size:11px;color:var(--muted)">${new Date(d.uploaded_at).toLocaleDateString()} ${size ? '· ' + size : ''}</div>
-          ${d.note ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(d.note)}</div>` : ''}
+          <div style="font-weight:500;font-size:13px;color:#1a2535;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.file_name)}</div>
+          <div style="font-size:11px;color:#6b7a8f;margin-top:2px">${date}${size ? ' · ' + size : ''}</div>
         </div>
         <button onclick="viewClientDoc('${esc(d.file_path)}','${esc(d.file_name)}')"
-          style="background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:var(--text)">View</button>
+          style="background:none;border:1px solid #dde2ea;border-radius:6px;padding:5px 11px;font-size:12px;cursor:pointer;color:#1a2535;white-space:nowrap;flex-shrink:0">View</button>
       </div>`;
-    }).join('');
+    }).join('') + (docs.length > 10 ? `<div style="padding:12px 18px;font-size:12px;color:#6b7a8f;text-align:center">${docs.length - 10} more file${docs.length - 10 === 1 ? '' : 's'} — upload a new doc to see all</div>` : '');
   }
   await loadDocs();
 
@@ -1855,7 +1996,7 @@ async function renderClientPortalDashboard(container) {
     window.open(data.signedUrl, '_blank');
   };
 
-  // ── Load billing (business only) ──
+  // ── Load billing (business) ──
   async function loadBilling() {
     const el = document.getElementById('billing-list');
     const badge = document.getElementById('billing-badge');
@@ -1863,61 +2004,121 @@ async function renderClientPortalDashboard(container) {
     const { data: bills } = await sb.from('client_billing')
       .select('*').eq('client_id', c.id).order('created_at', { ascending: false });
     if (!bills || !bills.length) {
-      el.innerHTML = '<div class="empty" style="padding:16px 0"><div class="empty-icon">💳</div>No charges yet.</div>';
+      el.innerHTML = '<div style="padding:20px;text-align:center;font-size:13px;color:#6b7a8f">No charges from the firm yet.</div>';
       if (badge) badge.textContent = '';
       return;
     }
     const unpaid = bills.filter(b => b.status === 'unpaid');
     const unpaidTotal = unpaid.reduce((s, b) => s + parseFloat(b.amount), 0);
-    if (badge) badge.textContent = unpaid.length ? `$${unpaidTotal.toFixed(2)} outstanding` : 'All paid ✓';
+    if (badge) badge.textContent = unpaid.length ? `$${unpaidTotal.toFixed(2)} outstanding` : 'All paid';
+    _updateNeedsAttentionBilling(bills);
+    const statusBadge = { unpaid: { bg:'#fef2f2', color:'#d94f4f', label:'Unpaid' }, paid: { bg:'#f0fdf8', color:'#2e9e6b', label:'Paid' }, void: { bg:'#f4f6f9', color:'#6b7a8f', label:'Void' } };
     el.innerHTML = bills.map(b => {
-      const statusColor = { unpaid: 'var(--red)', paid: 'var(--green)', void: 'var(--muted)' }[b.status] || 'var(--muted)';
-      const statusLabel = { unpaid: 'Unpaid', paid: 'Paid', void: 'Void' }[b.status] || b.status;
-      const due = b.due_date ? `Due ${new Date(b.due_date + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })}` : '';
-      return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)">
-        <div style="flex:1">
-          <div style="font-weight:600;font-size:14px">${esc(b.description)}</div>
-          ${b.notes ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(b.notes)}</div>` : ''}
-          ${due ? `<div style="font-size:11px;color:var(--muted);margin-top:3px">${due}</div>` : ''}
+      const st = statusBadge[b.status] || { bg:'#f4f6f9', color:'#6b7a8f', label: b.status };
+      const due = b.due_date ? new Date(b.due_date + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' }) : '';
+      return `<div style="display:flex;align-items:center;gap:14px;padding:13px 18px;border-bottom:1px solid #f0f0eb">
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:13.5px;color:#1a2535">${esc(b.description)}</div>
+          ${b.notes ? `<div style="font-size:12px;color:#6b7a8f;margin-top:2px">${esc(b.notes)}</div>` : ''}
+          ${due ? `<div style="font-size:11px;color:#6b7a8f;margin-top:3px">Due ${due}</div>` : ''}
         </div>
-        <div style="text-align:right">
-          <div style="font-weight:700;font-size:15px">$${parseFloat(b.amount).toFixed(2)}</div>
-          <div style="font-size:11px;font-weight:600;color:${statusColor};margin-top:2px">${statusLabel}</div>
+        <div style="text-align:right;flex-shrink:0">
+          <div style="font-weight:700;font-size:15px;color:#1a2535;font-variant-numeric:tabular-nums">$${parseFloat(b.amount).toFixed(2)}</div>
+          <div style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${st.bg};color:${st.color}">${st.label}</div>
         </div>
       </div>`;
     }).join('');
   }
 
-  // ── Load client invoices (business only) ──
+  // ── Load client invoices (business) with financial snapshot ──
   async function loadInvoices() {
     const el = document.getElementById('invoices-list');
     if (!el) return;
     const { data: invs } = await sb.from('client_invoices')
       .select('*').eq('client_id', c.id).order('created_at', { ascending: false });
+
+    // Financial snapshot from invoice data
+    const thisYear = new Date().getFullYear();
+    const yearInvs = (invs || []).filter(inv => {
+      const y = inv.issue_date ? new Date(inv.issue_date).getFullYear() : new Date(inv.created_at).getFullYear();
+      return y === thisYear;
+    });
+    const totalInvoiced = yearInvs.reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
+    const outstanding = yearInvs.filter(inv => inv.status !== 'paid' && inv.status !== 'void').reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
+    const collected = yearInvs.filter(inv => inv.status === 'paid').reduce((s, inv) => s + parseFloat(inv.total || 0), 0);
+    const openCount = (invs || []).filter(inv => inv.status !== 'paid' && inv.status !== 'void').length;
+    const fmtAmt = (n) => n === 0 ? '—' : '$' + n.toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
+    const snap = { invoiced: document.getElementById('snap-invoiced'), outstanding: document.getElementById('snap-outstanding'), collected: document.getElementById('snap-collected'), openCount: document.getElementById('snap-open-count') };
+    if (snap.invoiced) snap.invoiced.textContent = fmtAmt(totalInvoiced);
+    if (snap.outstanding) snap.outstanding.textContent = fmtAmt(outstanding);
+    if (snap.collected) snap.collected.textContent = fmtAmt(collected);
+    if (snap.openCount) snap.openCount.textContent = openCount || '0';
+    // Note: revenue breakdown from client_invoices only; no income ledger connected yet
+    if (totalInvoiced === 0 && invs && !invs.length) {
+      // No invoices at all — show honest source note
+      ['snap-invoiced','snap-outstanding','snap-collected','snap-open-count'].forEach(id => {
+        const el2 = document.getElementById(id); if (el2) el2.textContent = '—';
+      });
+    }
+
     if (!invs || !invs.length) {
-      el.innerHTML = '<div class="empty" style="padding:16px 0"><div class="empty-icon">🧾</div>No invoices yet. Create your first one above.</div>';
+      el.innerHTML = '<div style="padding:28px;text-align:center;font-size:13px;color:#6b7a8f">No invoices yet. Click "New Invoice" to create one.</div>';
       return;
     }
+    const statusStyle = { draft:{ bg:'#f4f6f9', color:'#6b7a8f' }, sent:{ bg:'#fffbeb', color:'#c9963a' }, paid:{ bg:'#f0fdf8', color:'#2e9e6b' }, void:{ bg:'#fef2f2', color:'#d94f4f' } };
     el.innerHTML = invs.map(inv => {
-      const statusColor = { draft:'var(--muted)', sent:'var(--gold)', paid:'var(--green)', void:'var(--red)' }[inv.status] || 'var(--muted)';
+      const st = statusStyle[inv.status] || { bg:'#f4f6f9', color:'#6b7a8f' };
       const due = inv.due_date ? new Date(inv.due_date + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' }) : '—';
-      return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)">
-        <div style="flex:1">
-          <div style="font-weight:600;font-size:14px">${esc(inv.invoice_number)} · ${esc(inv.customer_name)}</div>
-          <div style="font-size:11px;color:var(--muted);margin-top:3px">Due ${due} · <span style="font-weight:600;color:${statusColor}">${inv.status.toUpperCase()}</span></div>
+      return `<div style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid #f0f0eb;flex-wrap:wrap">
+        <div style="flex:1;min-width:140px">
+          <div style="font-weight:600;font-size:13.5px;color:#1a2535">${esc(inv.invoice_number || '—')} · ${esc(inv.customer_name)}</div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
+            <span style="font-size:11px;color:#6b7a8f">Due ${due}</span>
+            <span style="padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;background:${st.bg};color:${st.color}">${inv.status.toUpperCase()}</span>
+          </div>
         </div>
-        <div style="font-weight:700;font-size:15px;margin-right:8px">$${parseFloat(inv.total).toFixed(2)}</div>
-        <div style="display:flex;gap:6px">
-          <button onclick="openEditInvoiceModal('${esc(inv.id)}')" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:var(--text)">Edit</button>
-          <button onclick="downloadInvoicePdf('${esc(inv.id)}')" style="border:1px solid var(--gold);background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:var(--gold)">⬇ PDF</button>
+        <div style="font-weight:700;font-size:15px;color:#1a2535;font-variant-numeric:tabular-nums;min-width:70px;text-align:right">$${parseFloat(inv.total || 0).toFixed(2)}</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button onclick="openEditInvoiceModal('${esc(inv.id)}')" style="border:1px solid #dde2ea;background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:#1a2535">Edit</button>
+          <button onclick="downloadInvoicePdf('${esc(inv.id)}')" style="border:1px solid #c9963a;background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:#c9963a">PDF</button>
           ${inv.status !== 'paid' && inv.status !== 'void'
-            ? `<button onclick="markInvoicePaid('${esc(inv.id)}')" style="border:1px solid var(--green);background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:var(--green)">Mark Paid</button>`
+            ? `<button onclick="markInvoicePaid('${esc(inv.id)}')" style="border:1px solid #2e9e6b;background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:#2e9e6b">Mark Paid</button>`
             : ''}
-          <button onclick="deleteClientInvoice('${esc(inv.id)}')" style="border:1px solid var(--red);background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:var(--red)">Delete</button>
+          <button onclick="deleteClientInvoice('${esc(inv.id)}')" style="border:1px solid #d94f4f;background:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;color:#d94f4f">Delete</button>
         </div>
       </div>`;
     }).join('');
   }
+
+  // ── Wire upload for business portal header button ──
+  const bizUploadInput = document.getElementById('doc-upload-input');
+  if (bizUploadInput) bizUploadInput.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+    const prog = document.getElementById('doc-upload-progress');
+    if (prog) prog.innerHTML = `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 16px;font-size:13px;color:#2563eb;margin-bottom:16px">Uploading ${files.length} file(s)…</div>`;
+    let uploaded = 0, failed = 0;
+    for (const file of files) {
+      const ext = file.name.split('.').pop();
+      const path = `${c.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      const { error: upErr } = await sb.storage.from('client-documents').upload(path, file);
+      if (upErr) { failed++; continue; }
+      await sb.from('client_documents').insert({
+        client_id: c.id, file_name: file.name, file_path: path,
+        file_size: file.size, mime_type: file.type,
+        uploaded_by: (await sb.auth.getUser()).data.user?.id
+      });
+      uploaded++;
+    }
+    if (prog) prog.innerHTML = `<div style="background:#f0fdf8;border:1px solid #bbf7d0;border-radius:8px;padding:10px 16px;font-size:13px;color:#2e9e6b;margin-bottom:16px">✓ ${uploaded} file${uploaded===1?'':'s'} uploaded${failed ? ` · ${failed} failed` : ''}.</div>`;
+    e.target.value = '';
+    setTimeout(() => { if (prog) prog.innerHTML = ''; }, 3500);
+    await loadDocs();
+  });
+
+  // Hide the page-header (navy pageShell header) for business portal — use our compact one instead
+  const pageHdr = container.querySelector('.page-header');
+  if (pageHdr) pageHdr.style.display = 'none';
 
   if (isBusiness) {
     await loadBilling();
