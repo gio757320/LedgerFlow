@@ -142,13 +142,43 @@ input, select, textarea { font-family: inherit; font-size: 14px; }
   background: rgba(46,158,107,.1); color: var(--green);
   border-left-color: var(--green); font-weight: 600;
 }
-/* Client portal: ivory sidebar + cobalt active state (scoped so firm workspace keeps green) */
+/* Client portal: ivory bg + sidebar + cobalt active state (scoped so firm workspace keeps green) */
+body.client-portal { background: #faf9f7 !important; }
 body.client-portal #sidenav { background: #faf9f7; border-right-color: #e8e4de; }
-body.client-portal .nav-item:hover { background: #f0ede8; }
+body.client-portal .nav-label { color: #9fa8a3; }
+body.client-portal .nav-item { color: #374151; }
+body.client-portal .nav-item:hover { background: #f0ede8; color: #1a2535; }
 body.client-portal .nav-item.active {
   background: rgba(37,99,235,.08); color: #2563eb;
   border-left-color: #2563eb;
 }
+body.client-portal #nav-client-footer { border-top-color: #e8e4de; }
+/* Client portal page-header: hide the navy header; compact portal header takes its place */
+body.client-portal .page-header { display: none !important; }
+/* Client portal: hide the navy topbar — compact sticky header takes its place */
+body.client-portal #topbar { display: none !important; }
+/* Client portal compact sticky header */
+#client-portal-sticky-hdr {
+  background: #fff; border-bottom: 1px solid #e2e8ef;
+  padding: 0 24px; display: flex; align-items: center; gap: 16px;
+  min-height: 56px; flex-shrink: 0; position: sticky; top: 0; z-index: 50;
+}
+/* Client portal page content area: warm ivory, no extra dark chrome */
+body.client-portal #main {
+  background: #faf9f7;
+}
+/* Client portal card/table background stays white */
+body.client-portal .card { background: #fff; }
+body.client-portal th { background: #f5f3ef; }
+/* Client portal primary button: cobalt */
+body.client-portal .btn-primary { background: #2563eb; }
+body.client-portal .btn-primary:hover { background: #1d4ed8; }
+/* Focus ring: cobalt */
+body.client-portal input:focus,
+body.client-portal select:focus,
+body.client-portal textarea:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+/* Client portal section labels */
+body.client-portal .nav-divider { background: #e8e4de; }
 .nav-item .icon { font-size: 16px; width: 20px; text-align: center; flex-shrink: 0; }
 .nav-item .badge {
   margin-left: auto; background: var(--red); color: #fff;
@@ -502,6 +532,16 @@ tr:hover td { background: rgba(46,158,107,.04); }
 
     <!-- Main column -->
     <div id="main-col">
+      <!-- Client portal compact sticky header (hidden for firm staff) -->
+      <div id="client-portal-sticky-hdr" hidden>
+        <!-- Wordmark -->
+        <div style="font-family:'DM Serif Display',serif;font-size:17px;color:#0f1f3d;letter-spacing:-.2px;white-space:nowrap">
+          Ledger<span style="color:#c9963a">Flow</span>
+        </div>
+        <!-- Active client/business chip -->
+        <div id="cp-hdr-chip" style="display:flex;align-items:center;gap:6px;background:#f0f4f8;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;color:#1a2535;white-space:nowrap"></div>
+        <div style="flex:1"></div>
+      </div>
       <div id="screen-container">
         <!-- screens injected here -->
       </div>
@@ -1013,6 +1053,20 @@ function showApp() {
 
   // Scope client-portal styling (ivory sidebar, cobalt active)
   document.body.classList.toggle('client-portal', !STATE.isStaff);
+
+  // Client portal compact sticky header
+  const cpHdr = document.getElementById('client-portal-sticky-hdr');
+  const cpChip = document.getElementById('cp-hdr-chip');
+  if (cpHdr) {
+    cpHdr.hidden = STATE.isStaff;
+    if (!STATE.isStaff && STATE.clientRow && cpChip) {
+      const isBiz = (STATE.clientRow.client_type || 'personal') === 'business';
+      const icon = isBiz
+        ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>`
+        : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+      cpChip.innerHTML = icon + esc(STATE.clientRow.full_name);
+    }
+  }
 
   // Client portal banner
   const banner = document.getElementById('client-portal-banner');
@@ -1732,24 +1786,6 @@ async function renderClientPortalDashboard(container) {
   // ── BUSINESS CLIENT PORTAL ───────────────────────────────────────
   // Uses a custom compact header; wraps pageShell with withTabs=false and injects custom chrome
   container.innerHTML = pageShell('Dashboard', '', '', `
-    <!-- Business portal compact header -->
-    <div id="biz-portal-header" style="
-      background:#fff;border-bottom:1px solid #e2e8ef;
-      padding:0 24px;display:flex;align-items:center;gap:16px;
-      min-height:56px;flex-shrink:0;position:sticky;top:0;z-index:50;
-    ">
-      <!-- Wordmark -->
-      <div style="font-family:'DM Serif Display',serif;font-size:17px;color:#0f1f3d;letter-spacing:-.2px;white-space:nowrap">
-        Ledger<span style="color:#c9963a">Flow</span>
-      </div>
-      <!-- Active business chip -->
-      <div style="display:flex;align-items:center;gap:6px;background:#f0f4f8;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;color:#1a2535;white-space:nowrap">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
-        ${esc(c.full_name)}
-      </div>
-      <div style="flex:1"></div>
-    </div>
-
     <!-- Portal body -->
     <div style="background:#f8f7f4;min-height:calc(100% - 56px);padding:28px 28px 48px">
 
