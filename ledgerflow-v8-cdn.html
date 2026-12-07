@@ -498,16 +498,17 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="income" id="nav-income-btn">
           <span class="icon">💰</span> Income
         </button>
-        <button class="nav-item" data-screen="messages" id="nav-messages-btn">
-          <span class="icon">💬</span> Messages
-          <span class="badge" id="nav-messages-badge" hidden style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px"></span>
-        </button>
         <!-- Individual client portal nav (hidden for staff and business clients) -->
+        <!-- Desired order for individual: Home, Income Tax, Messages, Integrations -->
         <button class="nav-item" data-screen="cp-home" id="nav-cp-home-btn" hidden>
           <span class="icon">🏠</span> Home
         </button>
         <button class="nav-item" data-screen="cp-incometax" id="nav-cp-incometax-btn" hidden>
           <span class="icon">🏛</span> Income Tax
+        </button>
+        <button class="nav-item" data-screen="messages" id="nav-messages-btn">
+          <span class="icon">💬</span> Messages
+          <span class="badge" id="nav-messages-badge" hidden style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px"></span>
         </button>
         <button class="nav-item" data-screen="cp-integrations" id="nav-cp-integrations-btn" hidden>
           <span class="icon">🔗</span> Integrations
@@ -1643,6 +1644,43 @@ async function cpUploadDocs(files, clientId, progressEl, afterCb) {
 }
 
 // ════════════════════════════════════════════════════════════
+//  SHARED: load active tax engagement for a client
+//  Returns { engagement, taxYear, scopeLabel } or null if none
+// ════════════════════════════════════════════════════════════
+async function loadActiveEngagement(clientId) {
+  // Look for the most recent in_progress or not_started engagement
+  const { data: rows } = await sb.from('tax_returns')
+    .select('*')
+    .eq('client_id', clientId)
+    .in('status', ['in_progress', 'not_started'])
+    .order('tax_year', { ascending: false })
+    .limit(1);
+  const eng = rows && rows.length ? rows[0] : null;
+  if (!eng) return null;
+  // Determine scope label from form type
+  const form = (eng.form || '').toLowerCase();
+  const federalForms = ['1040', '1040-sr', '1040nr', 'schedule c', 'schedule e', 'schedule se'];
+  const isFederalForm = federalForms.some(f => form.includes(f));
+  const hasState = isFederalForm; // personal returns nearly always include state; firm can expand later
+  const scopeLabel = isFederalForm
+    ? (hasState ? 'Federal &amp; State' : 'Federal')
+    : 'Business Return';
+  return { engagement: eng, taxYear: eng.tax_year, scopeLabel };
+}
+
+// Map tax_returns.status → display badge
+function engagementBadge(status) {
+  const map = {
+    not_started:  { label: 'Getting Started', color: '#6b7a8f', bg: '#f0f4f8', icon: '📋' },
+    in_progress:  { label: 'In Progress',     color: '#c9963a', bg: 'rgba(201,150,58,.12)', icon: '⏳' },
+    under_review: { label: 'Under Review',    color: '#2563eb', bg: 'rgba(37,99,235,.1)', icon: '🔍' },
+    filed:        { label: 'Filed',           color: '#2e9e6b', bg: 'rgba(46,158,107,.12)', icon: '✅' },
+    action_needed:{ label: 'Action Needed',   color: '#dc2626', bg: 'rgba(220,38,38,.1)', icon: '⚠️' },
+  };
+  return map[status] || map['in_progress'];
+}
+
+// ════════════════════════════════════════════════════════════
 //  INDIVIDUAL CLIENT PORTAL — HOME SCREEN
 // ════════════════════════════════════════════════════════════
 async function renderClientPortalHome(container) {
@@ -1654,8 +1692,13 @@ async function renderClientPortalHome(container) {
     return;
   }
 
-  const taxYear = new Date().getFullYear() - 1;
   const firstName = (c.full_name || '').split(' ')[0] || 'there';
+
+  // Load engagement first so greeting subtitle and status card are consistent
+  const engData = await loadActiveEngagement(c.id);
+  const taxYear = engData ? engData.taxYear : null;
+  const scopeLabel = engData ? engData.scopeLabel : '';
+  const engagement = engData ? engData.engagement : null;
 
   container.innerHTML = `
     <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
@@ -1670,7 +1713,9 @@ async function renderClientPortalHome(container) {
             Hello, ${esc(firstName)} 👋
           </h1>
           <p style="font-size:13px;color:#6b7a8f;margin:0">
-            Here's what's happening with your <strong style="color:#1a2535">${taxYear} tax return</strong>.
+            ${taxYear
+              ? `Here's what's happening with your <strong style="color:#1a2535">${taxYear} tax return</strong>.`
+              : `Welcome to your secure client portal.`}
           </p>
         </div>
         <!-- Upload button -->
@@ -1733,39 +1778,26 @@ async function renderClientPortalHome(container) {
     await cpUploadDocs(files, c.id, prog, loadCpDocs);
   });
 
-  // Load return status
+  // Load return status — driven by tax_returns engagement row
   async function loadCpStatus() {
     const el = document.getElementById('cp-status-card');
     if (!el) return;
-    // Try to find an active tax engagement from client_tasks (engagement marker) or client row
-    const { data: tasks } = await sb.from('client_tasks')
-      .select('*').eq('client_id', c.id).order('created_at', { ascending: false }).limit(50);
 
-    // Derive status from tasks
-    const pending = (tasks || []).filter(t => !t.completed).length;
-    const total = (tasks || []).length;
-    let statusLabel = 'In Progress';
-    let statusColor = '#c9963a';
-    let statusBg = 'rgba(201,150,58,.12)';
-    let statusIcon = '⏳';
-
-    if (!total) {
-      statusLabel = 'Getting Started';
-      statusColor = '#6b7a8f';
-      statusBg = '#f0f4f8';
-      statusIcon = '📋';
-    } else if (pending === 0) {
-      statusLabel = 'Under Review';
-      statusColor = '#2563eb';
-      statusBg = 'rgba(37,99,235,.1)';
-      statusIcon = '🔍';
-    } else if (pending > 0 && pending === total) {
-      statusLabel = 'Action Needed';
-      statusColor = '#dc2626';
-      statusBg = 'rgba(220,38,38,.1)';
-      statusIcon = '⚠️';
+    if (!engagement) {
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:14px">
+          <div style="font-size:28px">📋</div>
+          <div>
+            <div style="font-weight:600;font-size:14px;color:#1a2535">No active tax engagement</div>
+            <div style="font-size:13px;color:#6b7a8f;margin-top:3px">
+              Your tax preparer hasn't opened an engagement yet. We'll notify you when it's ready.
+            </div>
+          </div>
+        </div>`;
+      return;
     }
 
+    const badge = engagementBadge(engagement.status);
     el.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div>
@@ -1775,11 +1807,11 @@ async function renderClientPortalHome(container) {
           <div style="font-size:18px;font-weight:700;color:#0f1f3d;line-height:1.1">
             ${esc(c.full_name)}
           </div>
-          <div style="font-size:12px;color:#6b7a8f;margin-top:3px">Individual • ${taxYear} Federal &amp; State</div>
+          <div style="font-size:12px;color:#6b7a8f;margin-top:3px">Individual • ${taxYear} ${scopeLabel}</div>
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <div style="display:inline-flex;align-items:center;gap:6px;background:${statusBg};color:${statusColor};font-size:12px;font-weight:700;padding:5px 12px;border-radius:20px">
-            ${statusIcon} ${statusLabel}
+          <div style="display:inline-flex;align-items:center;gap:6px;background:${badge.bg};color:${badge.color};font-size:12px;font-weight:700;padding:5px 12px;border-radius:20px">
+            ${badge.icon} ${badge.label}
           </div>
           <button onclick="navigateTo('cp-incometax')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">
             View details →
@@ -1921,8 +1953,12 @@ async function renderClientIncomeTax(container) {
   const c = STATE.clientRow;
   if (!c) { container.innerHTML = '<div style="padding:40px;color:#6b7a8f;text-align:center">No account linked.</div>'; return; }
 
-  const taxYear = new Date().getFullYear() - 1;
+  const engData = await loadActiveEngagement(c.id);
+  const taxYear = engData ? engData.taxYear : null;
+  const scopeLabel = engData ? engData.scopeLabel : '';
+  const engagement = engData ? engData.engagement : null;
   const hasRouteWorth = (c.services || []).includes('routeworth');
+  const displayYear = taxYear || (new Date().getFullYear() - 1);
 
   container.innerHTML = `
     <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
@@ -1930,7 +1966,7 @@ async function renderClientIncomeTax(container) {
       <!-- Page header -->
       <div style="margin-bottom:24px">
         <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0 0 4px">Income Tax</h1>
-        <p style="font-size:13px;color:#6b7a8f;margin:0">Your ${taxYear} federal and state tax return</p>
+        <p style="font-size:13px;color:#6b7a8f;margin:0">${taxYear ? `Your ${taxYear} ${scopeLabel} tax return` : 'Your tax return details'}</p>
       </div>
 
       <!-- Return summary -->
@@ -1942,7 +1978,7 @@ async function renderClientIncomeTax(container) {
       ${hasRouteWorth ? `
       <div style="margin-bottom:20px">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">RouteWorth — Gig Income &amp; Mileage</div>
-        <div id="cpit-rw-card" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px">
+        <div id="cpit-rw-card" data-year="${displayYear}" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px">
           <span class="spinner" style="width:14px;height:14px"></span>
         </div>
       </div>` : ''}
@@ -1965,73 +2001,94 @@ async function renderClientIncomeTax(container) {
 
     </div>`;
 
-  // Load return status
+  // Load return status — driven by tax_returns engagement row
   async function loadCpitStatus() {
     const el = document.getElementById('cpit-status-wrap');
     if (!el) return;
-    const { data: tasks } = await sb.from('client_tasks')
-      .select('*').eq('client_id', c.id).order('created_at', { ascending: false }).limit(50);
-    const pending = (tasks || []).filter(t => !t.completed).length;
-    const total = (tasks || []).length;
-    let statusLabel = 'In Progress', statusColor = '#c9963a', statusBg = 'rgba(201,150,58,.12)', statusIcon = '⏳';
-    if (!total) { statusLabel = 'Getting Started'; statusColor = '#6b7a8f'; statusBg = '#f0f4f8'; statusIcon = '📋'; }
-    else if (pending === 0) { statusLabel = 'Under Review'; statusColor = '#2563eb'; statusBg = 'rgba(37,99,235,.1)'; statusIcon = '🔍'; }
-    else if (pending === total) { statusLabel = 'Action Needed'; statusColor = '#dc2626'; statusBg = 'rgba(220,38,38,.1)'; statusIcon = '⚠️'; }
+
+    if (!engagement) {
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:14px">
+          <div style="font-size:28px">📋</div>
+          <div>
+            <div style="font-weight:600;font-size:14px;color:#1a2535">No active tax engagement</div>
+            <div style="font-size:13px;color:#6b7a8f;margin-top:3px">
+              Your tax preparer hasn't opened an engagement yet. We'll notify you when it's ready.
+            </div>
+          </div>
+        </div>`;
+      return;
+    }
+
+    const badge = engagementBadge(engagement.status);
+    const filedDate = engagement.filed_date
+      ? new Date(engagement.filed_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+      : null;
+    const refundAmt = engagement.refund_amount
+      ? `$${Number(engagement.refund_amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+      : null;
+    const balanceDue = engagement.balance_due
+      ? `$${Number(engagement.balance_due).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+      : null;
 
     el.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div>
           <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:6px">Return Status</div>
-          <div style="display:inline-flex;align-items:center;gap:6px;background:${statusBg};color:${statusColor};font-size:13px;font-weight:700;padding:6px 14px;border-radius:20px">
-            ${statusIcon} ${statusLabel}
+          <div style="display:inline-flex;align-items:center;gap:6px;background:${badge.bg};color:${badge.color};font-size:13px;font-weight:700;padding:6px 14px;border-radius:20px">
+            ${badge.icon} ${badge.label}
           </div>
+          ${filedDate ? `<div style="font-size:12px;color:#6b7a8f;margin-top:6px">Filed ${filedDate}</div>` : ''}
         </div>
         <div style="text-align:right">
           <div style="font-size:11px;color:#6b7a8f;margin-bottom:4px">Tax year</div>
           <div style="font-size:18px;font-weight:700;color:#0f1f3d">${taxYear}</div>
+          ${scopeLabel ? `<div style="font-size:11px;color:#6b7a8f;margin-top:2px">${scopeLabel}</div>` : ''}
         </div>
       </div>
-      ${total ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid #f0ede8">
-        <div style="font-size:12px;color:#6b7a8f;margin-bottom:8px">Tasks</div>
-        <div style="display:flex;align-items:center;gap:10px">
-          <div style="flex:1;height:5px;background:#f0ede8;border-radius:3px;overflow:hidden">
-            <div style="height:100%;width:${Math.round(((total-pending)/total)*100)}%;background:${pending===0?'#2e9e6b':'#2563eb'};border-radius:3px"></div>
-          </div>
-          <span style="font-size:12px;color:#6b7a8f;white-space:nowrap">${total-pending} of ${total} done</span>
-        </div>
+      ${refundAmt || balanceDue ? `
+      <div style="margin-top:16px;padding-top:16px;border-top:1px solid #f0ede8;display:flex;gap:24px">
+        ${refundAmt ? `<div><div style="font-size:11px;color:#6b7a8f;margin-bottom:2px">Refund</div><div style="font-size:15px;font-weight:700;color:#2e9e6b">${refundAmt}</div></div>` : ''}
+        ${balanceDue ? `<div><div style="font-size:11px;color:#6b7a8f;margin-bottom:2px">Balance due</div><div style="font-size:15px;font-weight:700;color:#dc2626">${balanceDue}</div></div>` : ''}
       </div>` : ''}`;
   }
 
-  // Load RouteWorth package status
+  // Load RouteWorth package status — "Received" only when an actual package matches this client + tax year
   async function loadCpitRouteWorth() {
     const el = document.getElementById('cpit-rw-card');
     if (!el || !hasRouteWorth) return;
+    const yr = displayYear;
     const { data: pkgs } = await sb.from('routeworth_packages')
-      .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(10);
-    const thisYearPkg = (pkgs || []).find(p => p.tax_year == taxYear || (p.tax_year && String(p.tax_year) === String(taxYear)));
+      .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(20);
+    const thisYearPkg = (pkgs || []).find(p => p.tax_year && String(p.tax_year) === String(yr));
+    const hasAnyPkg = (pkgs || []).length > 0;
+
     if (thisYearPkg) {
       el.innerHTML = `
         <div style="display:flex;align-items:center;gap:12px">
           <div style="font-size:28px">🚗</div>
           <div style="flex:1;min-width:0">
-            <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth Package — ${taxYear}</div>
+            <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth Package — ${yr}</div>
             <div style="font-size:12px;color:#2e9e6b;margin-top:3px;font-weight:600">✓ Received by our office</div>
             ${thisYearPkg.received_at ? `<div style="font-size:11px;color:#6b7a8f;margin-top:2px">Received ${new Date(thisYearPkg.received_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>` : ''}
           </div>
           <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Received</div>
         </div>`;
     } else {
+      const badge = hasAnyPkg
+        ? `<div style="background:#f0f4f8;color:#6b7a8f;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Package sharing available</div>`
+        : `<div style="background:#fff8ed;border:1px solid rgba(201,150,58,.3);color:#c9963a;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Not yet received</div>`;
       el.innerHTML = `
         <div style="display:flex;align-items:flex-start;gap:14px">
           <div style="font-size:28px;flex-shrink:0">🚗</div>
           <div>
-            <div style="font-weight:700;font-size:14px;color:#1a2535;margin-bottom:4px">Share your RouteWorth package for ${taxYear}</div>
+            <div style="font-weight:700;font-size:14px;color:#1a2535;margin-bottom:4px">Share your RouteWorth package for ${yr}</div>
             <div style="font-size:13px;color:#6b7a8f;margin-bottom:12px">
-              Open RouteWorth, go to <strong>Tax Packages</strong>, select the <strong>${taxYear}</strong> year,
-              and tap <strong>Share with Manrique &amp; Associates</strong>.
+              Open RouteWorth, tap <strong>Pulse</strong> → <strong>initial</strong> → <strong>Tax Packages</strong>,
+              select <strong>${yr}</strong>, then tap <strong>Send Tax Package to Manrique &amp; Associates</strong> and confirm.
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <div style="background:#fff8ed;border:1px solid rgba(201,150,58,.3);color:#c9963a;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Not yet received</div>
+              ${badge}
               <button onclick="navigateTo('cp-integrations')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">
                 RouteWorth setup →
               </button>
@@ -2107,7 +2164,23 @@ async function renderClientIntegrations(container) {
   if (!c) { container.innerHTML = '<div style="padding:40px;color:#6b7a8f;text-align:center">No account linked.</div>'; return; }
 
   const hasRouteWorth = (c.services || []).includes('routeworth');
-  const taxYear = new Date().getFullYear() - 1;
+  // Load engagement for tax year; fall back to prior year
+  const engData = await loadActiveEngagement(c.id);
+  const taxYear = engData ? engData.taxYear : (new Date().getFullYear() - 1);
+
+  // Pre-fetch packages so we can render the header badge correctly
+  let pkgs = [];
+  if (hasRouteWorth) {
+    const { data } = await sb.from('routeworth_packages')
+      .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(20);
+    pkgs = data || [];
+  }
+  const hasAnyPkg = pkgs.length > 0;
+  const thisYearPkg = pkgs.find(p => p.tax_year && String(p.tax_year) === String(taxYear));
+  // "Connected" = verified account link (packages on file); "Package sharing available" = service enabled but no packages yet
+  const connectionBadge = hasAnyPkg
+    ? `<div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px">Connected</div>`
+    : `<div style="background:#f0f4f8;color:#6b7a8f;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px">Package sharing available</div>`;
 
   container.innerHTML = `
     <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
@@ -2129,7 +2202,7 @@ async function renderClientIntegrations(container) {
               <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth</div>
               <div style="font-size:12px;color:#6b7a8f;margin-top:1px">Mileage tracking &amp; gig income</div>
             </div>
-            <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px">Connected</div>
+            ${connectionBadge}
           </div>
 
           <!-- Instructions -->
@@ -2137,17 +2210,15 @@ async function renderClientIntegrations(container) {
             <div style="font-size:13px;font-weight:600;color:#1a2535;margin-bottom:8px">How to share your ${taxYear} tax package</div>
             <ol style="margin:0;padding:0 0 0 18px;color:#6b7a8f;font-size:13px;line-height:1.7">
               <li>Open the <strong style="color:#1a2535">RouteWorth app</strong> on your phone</li>
-              <li>Tap <strong style="color:#1a2535">Pulse</strong> → <strong style="color:#1a2535">Taxes</strong></li>
+              <li>Tap <strong style="color:#1a2535">Pulse</strong> → <strong style="color:#1a2535">initial</strong> → <strong style="color:#1a2535">Tax Packages</strong></li>
               <li>Select the year <strong style="color:#1a2535">${taxYear}</strong></li>
               <li>Tap <strong style="color:#1a2535">Send Tax Package to Manrique &amp; Associates</strong></li>
               <li>Review and confirm the consent screen</li>
             </ol>
           </div>
 
-          <!-- Package list -->
-          <div id="cpint-rw-pkgs">
-            <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
-          </div>
+          <!-- Package list (pre-rendered) -->
+          <div id="cpint-rw-pkgs"></div>
         </div>
       </div>` : `
       <!-- RouteWorth not enabled -->
@@ -2168,35 +2239,32 @@ async function renderClientIntegrations(container) {
       </div>
     </div>`;
 
-  // Load RouteWorth packages
+  // Render package list using already-fetched pkgs (no second fetch)
   if (hasRouteWorth) {
-    async function loadCpintPackages() {
-      const el = document.getElementById('cpint-rw-pkgs');
-      if (!el) return;
-      const { data: pkgs } = await sb.from('routeworth_packages')
-        .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(10);
-      if (!pkgs || !pkgs.length) {
-        el.innerHTML = `<div style="padding:18px 22px;color:#6b7a8f;font-size:13px">No packages received yet. Share your ${taxYear} package from the RouteWorth app.</div>`;
-        return;
+    const el = document.getElementById('cpint-rw-pkgs');
+    if (el) {
+      if (!pkgs.length) {
+        el.innerHTML = `<div style="padding:18px 22px;color:#6b7a8f;font-size:13px">No packages received yet. Share your ${taxYear} package from the RouteWorth app using the steps above.</div>`;
+      } else {
+        el.innerHTML = `
+          <div style="padding:12px 22px 6px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:8px">Packages received</div>
+          </div>
+          ${pkgs.map((p, idx) => {
+            const yr = p.tax_year || '—';
+            const date = p.received_at ? new Date(p.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+            const isThisYear = String(p.tax_year) === String(taxYear);
+            return `<div style="display:flex;align-items:center;gap:12px;padding:10px 22px;${idx < pkgs.length-1 ? 'border-bottom:1px solid #f0ede8' : 'padding-bottom:16px'}${isThisYear ? ';background:rgba(46,158,107,.04)' : ''}">
+              <span style="font-size:18px">📦</span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:13px;color:#1a2535">${yr} Tax Package</div>
+                ${date ? `<div style="font-size:11px;color:#6b7a8f;margin-top:1px">Received ${date}</div>` : ''}
+              </div>
+              <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;white-space:nowrap">✓ Received</div>
+            </div>`;
+          }).join('')}`;
       }
-      el.innerHTML = `
-        <div style="padding:12px 22px 6px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:8px">Packages received</div>
-        </div>
-        ${pkgs.map((p, idx) => {
-          const yr = p.tax_year || '—';
-          const date = p.received_at ? new Date(p.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-          return `<div style="display:flex;align-items:center;gap:12px;padding:10px 22px;${idx < pkgs.length-1 ? 'border-bottom:1px solid #f0ede8' : 'padding-bottom:16px'}">
-            <span style="font-size:18px">📦</span>
-            <div style="flex:1;min-width:0">
-              <div style="font-weight:600;font-size:13px;color:#1a2535">${yr} Tax Package</div>
-              ${date ? `<div style="font-size:11px;color:#6b7a8f;margin-top:1px">Received ${date}</div>` : ''}
-            </div>
-            <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;white-space:nowrap">✓ Received</div>
-          </div>`;
-        }).join('')}`;
     }
-    await loadCpintPackages();
   }
 }
 
