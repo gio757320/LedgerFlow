@@ -547,6 +547,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="checklistTemplates" id="nav-checklist-btn">
           <span class="icon">📋</span> Checklist Templates
         </button>
+        <button class="nav-item" data-screen="doc-queue" id="nav-doc-queue-btn">
+          <span class="icon">📁</span> Document Queue <span class="badge" id="nav-doc-queue-badge" hidden style="background:var(--gold);color:#000"></span>
+        </button>
       </div>
 
       <!-- Client portal footer info -->
@@ -1257,6 +1260,9 @@ function renderScreen(screen) {
     case 'messages':
       STATE.isStaff ? renderAdminMessages(container) : renderClientMessages(container);
       break;
+    case 'doc-queue':
+      renderDocQueue(container);
+      break;
     case 'cp-home':
       renderClientPortalHome(container);
       break;
@@ -1502,6 +1508,9 @@ async function refreshNotificationBadges() {
     const docTxt = document.getElementById('dash-unreviewed-docs-txt');
     if (docBadge) docBadge.hidden = !docCount;
     if (docTxt) docTxt.textContent = `${docCount || 0} document${(docCount||0)>1?'s':''} awaiting review`;
+    // Also update the nav badge on the Document Queue item
+    const navDocBadge = document.getElementById('nav-doc-queue-badge');
+    if (navDocBadge) { navDocBadge.textContent = docCount || ''; navDocBadge.hidden = !docCount; }
   } else if (STATE.clientRow) {
     // Unread messages from staff for client
     const { count: msgCount } = await sb.from('client_messages')
@@ -1553,7 +1562,7 @@ async function renderDashboard(container) {
     await renderClientPortalDashboard(container);
     return;
   }
-  container.innerHTML = pageShell('Dashboard', selectedClientName(), '', "\n    <div id=\"dash-kpi-row\">\n      <div class=\"stat-card stat-green\"><div class=\"stat-label\">Clients</div><div class=\"stat-val\" id=\"d-clients\">—</div><div class=\"stat-sub\">Active</div></div>\n      <div class=\"stat-card stat-gold\"><div class=\"stat-label\">Journal Entries</div><div class=\"stat-val\" id=\"d-je\">—</div><div class=\"stat-sub\">Total posted</div></div>\n      <div class=\"stat-card stat-blue\"><div class=\"stat-label\">Tax Returns</div><div class=\"stat-val\" id=\"d-tax\">—</div><div class=\"stat-sub\">This season</div></div>\n      <div class=\"stat-card stat-red\"><div class=\"stat-label\">RouteWorth Pkgs</div><div class=\"stat-val\" id=\"d-rw\">—</div><div class=\"stat-sub\">Received</div></div>\n    </div>\n    <div class=\"two-col\">\n      <div class=\"card\"><div class=\"card-h\">Recent Activity</div><div class=\"card-body\" id=\"d-activity\">Loading…</div></div>\n      <div class=\"card\"><div class=\"card-h\">Quick Links</div><div class=\"card-body\">\n        <div id=\"dash-unreviewed-docs\" hidden style=\"background:var(--gold);color:#000;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:600;margin-bottom:12px;cursor:pointer\" onclick=\"navigateTo('clients')\">📄 <span id=\"dash-unreviewed-docs-txt\"></span> — click to review</div>\n        <div style=\"display:flex;flex-direction:column;gap:10px\">\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('journal')\">➕ New Journal Entry</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('tax')\">🏛 View Tax Returns</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('routeworth')\">🚗 RouteWorth Packages</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('accounts')\">📒 Chart of Accounts</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('messages')\">💬 Messages</button>\n        </div>\n      </div></div>\n    </div>\n  ");
+  container.innerHTML = pageShell('Dashboard', selectedClientName(), '', "\n    <div id=\"dash-kpi-row\">\n      <div class=\"stat-card stat-green\"><div class=\"stat-label\">Clients</div><div class=\"stat-val\" id=\"d-clients\">—</div><div class=\"stat-sub\">Active</div></div>\n      <div class=\"stat-card stat-gold\"><div class=\"stat-label\">Journal Entries</div><div class=\"stat-val\" id=\"d-je\">—</div><div class=\"stat-sub\">Total posted</div></div>\n      <div class=\"stat-card stat-blue\"><div class=\"stat-label\">Tax Returns</div><div class=\"stat-val\" id=\"d-tax\">—</div><div class=\"stat-sub\">This season</div></div>\n      <div class=\"stat-card stat-red\"><div class=\"stat-label\">RouteWorth Pkgs</div><div class=\"stat-val\" id=\"d-rw\">—</div><div class=\"stat-sub\">Received</div></div>\n    </div>\n    <div class=\"two-col\">\n      <div class=\"card\"><div class=\"card-h\">Recent Activity</div><div class=\"card-body\" id=\"d-activity\">Loading…</div></div>\n      <div class=\"card\"><div class=\"card-h\">Quick Links</div><div class=\"card-body\">\n        <div id=\"dash-unreviewed-docs\" hidden style=\"background:var(--gold);color:#000;border-radius:8px;padding:10px 14px;font-size:13px;font-weight:600;margin-bottom:12px;cursor:pointer\" onclick=\"navigateTo('doc-queue')\">📄 <span id=\"dash-unreviewed-docs-txt\"></span> — click to review</div>\n        <div style=\"display:flex;flex-direction:column;gap:10px\">\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('journal')\">➕ New Journal Entry</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('tax')\">🏛 View Tax Returns</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('routeworth')\">🚗 RouteWorth Packages</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('accounts')\">📒 Chart of Accounts</button>\n          <button class=\"btn btn-secondary\" style=\"background:var(--bg);color:var(--text);justify-content:flex-start\" onclick=\"navigateTo('messages')\">💬 Messages</button>\n        </div>\n      </div></div>\n    </div>\n  ");
 
   // Load counts — filter by selected client when one is chosen
   const cid = STATE.selectedClientId;
@@ -6297,6 +6306,185 @@ async function renderChecklistTemplates(container) {
   };
 
   await Promise.all([loadChecklistTemplates('personal'), loadChecklistTemplates('business')]);
+}
+
+// ════════════════════════════════════════════════════════════
+//  DOCUMENT QUEUE — cross-client unreviewed documents
+// ════════════════════════════════════════════════════════════
+async function renderDocQueue(container) {
+  if (!STATE.isStaff) {
+    container.innerHTML = '<div class="loading-block">Access denied.</div>';
+    return;
+  }
+
+  container.innerHTML = pageShell('Document Queue', 'Documents awaiting review', '', `
+    <div id="dq-filter-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
+      <label style="font-size:13px;font-weight:600;color:var(--text-muted)">Filter:</label>
+      <select id="dq-filter-reviewed" class="form-input" style="width:auto;padding:6px 10px;font-size:13px">
+        <option value="pending">Pending review</option>
+        <option value="all">All documents</option>
+        <option value="reviewed">Already reviewed</option>
+      </select>
+      <select id="dq-filter-type" class="form-input" style="width:auto;padding:6px 10px;font-size:13px">
+        <option value="">All types</option>
+        <option value="id">ID / Identification</option>
+        <option value="tax_form">Tax Form</option>
+        <option value="income">Income</option>
+        <option value="expense">Expense</option>
+        <option value="bank">Bank Statement</option>
+        <option value="other">Other</option>
+      </select>
+      <button class="btn btn-secondary" style="font-size:12px;padding:6px 14px" onclick="loadDocQueue()">Refresh</button>
+      <span id="dq-count-label" style="font-size:12px;color:var(--text-muted);margin-left:auto"></span>
+    </div>
+    <div id="dq-list">
+      <div class="loading-block">Loading documents…</div>
+    </div>
+  `);
+
+  window.loadDocQueue = async function() {
+    const listEl = document.getElementById('dq-list');
+    const countEl = document.getElementById('dq-count-label');
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="loading-block">Loading…</div>';
+
+    const reviewedFilter = document.getElementById('dq-filter-reviewed')?.value || 'pending';
+    const typeFilter = document.getElementById('dq-filter-type')?.value || '';
+
+    // Fetch documents
+    let q = sb.from('client_documents')
+      .select('id, client_id, file_name, file_path, file_size, mime_type, uploaded_at, uploaded_by, note, reviewed, reviewed_at, reviewed_by, doc_type')
+      .order('uploaded_at', { ascending: false })
+      .limit(200);
+
+    if (reviewedFilter === 'pending') q = q.eq('reviewed', false);
+    else if (reviewedFilter === 'reviewed') q = q.eq('reviewed', true);
+    if (typeFilter) q = q.eq('doc_type', typeFilter);
+
+    const { data: docs, error } = await q;
+    if (error) {
+      listEl.innerHTML = `<div class="loading-block" style="color:var(--red)">Error loading documents: ${esc(error.message)}</div>`;
+      return;
+    }
+
+    if (!docs || docs.length === 0) {
+      const msg = reviewedFilter === 'pending'
+        ? '✅ No documents pending review.'
+        : 'No documents found.';
+      listEl.innerHTML = `<div class="loading-block">${msg}</div>`;
+      if (countEl) countEl.textContent = '';
+      return;
+    }
+
+    // Gather unique client IDs and fetch their names
+    const clientIds = [...new Set(docs.map(d => d.client_id).filter(Boolean))];
+    let clientMap = {};
+    if (clientIds.length) {
+      const { data: clientRows } = await sb.from('clients')
+        .select('id, full_name, email')
+        .in('id', clientIds);
+      (clientRows || []).forEach(c => { clientMap[c.id] = c; });
+    }
+
+    if (countEl) countEl.textContent = `${docs.length} document${docs.length !== 1 ? 's' : ''}`;
+
+    const docTypeLabel = {
+      id: 'ID / Identification', tax_form: 'Tax Form', income: 'Income',
+      expense: 'Expense', bank: 'Bank Statement', other: 'Other'
+    };
+
+    const rows = docs.map(doc => {
+      const client = clientMap[doc.client_id];
+      const clientName = client ? esc(client.full_name || client.email || 'Unknown') : '<em style="color:var(--text-muted)">Unknown client</em>';
+      const clientId = doc.client_id || '';
+      const uploadedDate = doc.uploaded_at
+        ? new Date(doc.uploaded_at).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })
+        : '—';
+      const typeTag = doc.doc_type
+        ? `<span style="font-size:11px;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:2px 7px;color:var(--text-muted)">${esc(docTypeLabel[doc.doc_type] || doc.doc_type)}</span>`
+        : '';
+      const reviewedBadge = doc.reviewed
+        ? `<span style="font-size:11px;background:rgba(46,158,107,.12);color:#2e9e6b;border-radius:4px;padding:2px 7px;font-weight:600">✅ Reviewed</span>`
+        : `<span style="font-size:11px;background:rgba(201,150,58,.12);color:#c9963a;border-radius:4px;padding:2px 7px;font-weight:600">⏳ Pending</span>`;
+      const noteHtml = doc.note
+        ? `<div style="font-size:12px;color:var(--text-muted);margin-top:3px;font-style:italic">${esc(doc.note)}</div>`
+        : '';
+      const reviewBtn = !doc.reviewed
+        ? `<button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;white-space:nowrap" onclick="dqMarkReviewed('${esc(doc.id)}')">Mark reviewed</button>`
+        : '';
+      const fileSize = doc.file_size
+        ? (doc.file_size > 1024*1024
+            ? (doc.file_size/1024/1024).toFixed(1)+' MB'
+            : Math.round(doc.file_size/1024)+' KB')
+        : '';
+
+      return `
+        <div class="card" style="margin-bottom:10px;padding:14px 18px" id="dq-row-${esc(doc.id)}">
+          <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+                ${reviewedBadge}
+                ${typeTag}
+              </div>
+              <div style="font-size:14px;font-weight:600;color:var(--text);word-break:break-word">${esc(doc.file_name || 'Unnamed file')}</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px">
+                Client: <strong style="color:var(--text)">${clientName}</strong>
+                <span style="margin:0 6px">·</span>${uploadedDate}
+                ${fileSize ? `<span style="margin:0 6px">·</span>${fileSize}` : ''}
+              </div>
+              ${noteHtml}
+            </div>
+            <div style="display:flex;gap:8px;flex-shrink:0;align-items:center;flex-wrap:wrap">
+              ${doc.file_path ? `<button class="btn btn-primary" style="font-size:12px;padding:5px 12px;white-space:nowrap" onclick="dqOpenFile('${esc(doc.file_path)}','${esc(doc.file_name||'file')}')">📄 Open</button>` : ''}
+              ${reviewBtn}
+              ${clientId ? `<button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;white-space:nowrap" onclick="dqGoToClient('${esc(clientId)}')">Go to client →</button>` : ''}
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+
+    listEl.innerHTML = rows;
+  };
+
+  window.dqOpenFile = async function(path, name) {
+    const { data, error } = await sb.storage.from('client-documents').createSignedUrl(path, 300);
+    if (error) { alert('Could not open file: ' + error.message); return; }
+    window.open(data.signedUrl, '_blank');
+  };
+
+  window.dqMarkReviewed = async function(docId) {
+    const btn = document.querySelector(`#dq-row-${docId} button[onclick*="dqMarkReviewed"]`);
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    const { data: { user } } = await sb.auth.getUser();
+    const { error } = await sb.from('client_documents').update({
+      reviewed: true,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: user?.id
+    }).eq('id', docId);
+    if (error) { alert('Error: ' + error.message); if (btn) { btn.disabled = false; btn.textContent = 'Mark reviewed'; } return; }
+    // Reload queue and refresh badge count
+    await loadDocQueue();
+    updateBadges();
+  };
+
+  window.dqGoToClient = function(clientId) {
+    // Navigate to Clients screen and open this client's detail
+    navigateTo('clients');
+    // After clients screen loads, open the client detail modal
+    setTimeout(() => {
+      const row = document.querySelector(`tr[data-client-id="${clientId}"], [data-client-id="${clientId}"]`);
+      if (row) row.click();
+    }, 600);
+  };
+
+  // Wire up filter changes
+  setTimeout(() => {
+    const sel1 = document.getElementById('dq-filter-reviewed');
+    const sel2 = document.getElementById('dq-filter-type');
+    if (sel1) sel1.addEventListener('change', loadDocQueue);
+    if (sel2) sel2.addEventListener('change', loadDocQueue);
+    loadDocQueue();
+  }, 0);
 }
 
 async function renderStaffAccess(container) {
