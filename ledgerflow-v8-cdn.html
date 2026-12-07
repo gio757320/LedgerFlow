@@ -1958,7 +1958,7 @@ async function renderClientIncomeTax(container) {
   const scopeLabel = engData ? engData.scopeLabel : '';
   const engagement = engData ? engData.engagement : null;
   const hasRouteWorth = (c.services || []).includes('routeworth');
-  const displayYear = taxYear || (new Date().getFullYear() - 1);
+  // taxYear is null when no active engagement — intentionally kept null; no fallback year
 
   container.innerHTML = `
     <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
@@ -1978,7 +1978,7 @@ async function renderClientIncomeTax(container) {
       ${hasRouteWorth ? `
       <div style="margin-bottom:20px">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">RouteWorth — Gig Income &amp; Mileage</div>
-        <div id="cpit-rw-card" data-year="${displayYear}" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px">
+        <div id="cpit-rw-card" data-year="${taxYear || ''}" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px">
           <span class="spinner" style="width:14px;height:14px"></span>
         </div>
       </div>` : ''}
@@ -2057,10 +2057,12 @@ async function renderClientIncomeTax(container) {
   async function loadCpitRouteWorth() {
     const el = document.getElementById('cpit-rw-card');
     if (!el || !hasRouteWorth) return;
-    const yr = displayYear;
     const { data: pkgs } = await sb.from('routeworth_packages')
       .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(20);
-    const thisYearPkg = (pkgs || []).find(p => p.tax_year && String(p.tax_year) === String(yr));
+    // "Received" badge only shown when we have an engagement year AND a matching package
+    const thisYearPkg = taxYear
+      ? (pkgs || []).find(p => p.tax_year && String(p.tax_year) === String(taxYear))
+      : null;
     const hasAnyPkg = (pkgs || []).length > 0;
 
     if (thisYearPkg) {
@@ -2068,25 +2070,32 @@ async function renderClientIncomeTax(container) {
         <div style="display:flex;align-items:center;gap:12px">
           <div style="font-size:28px">🚗</div>
           <div style="flex:1;min-width:0">
-            <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth Package — ${yr}</div>
+            <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth Package — ${taxYear}</div>
             <div style="font-size:12px;color:#2e9e6b;margin-top:3px;font-weight:600">✓ Received by our office</div>
             ${thisYearPkg.received_at ? `<div style="font-size:11px;color:#6b7a8f;margin-top:2px">Received ${new Date(thisYearPkg.received_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>` : ''}
           </div>
           <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Received</div>
         </div>`;
     } else {
+      // No matching package for this engagement year (or no engagement at all)
+      // Only show "Package sharing available" badge when packages exist; omit "Not yet received" if no engagement
       const badge = hasAnyPkg
         ? `<div style="background:#f0f4f8;color:#6b7a8f;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Package sharing available</div>`
-        : `<div style="background:#fff8ed;border:1px solid rgba(201,150,58,.3);color:#c9963a;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Not yet received</div>`;
+        : (taxYear
+            ? `<div style="background:#fff8ed;border:1px solid rgba(201,150,58,.3);color:#c9963a;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Not yet received</div>`
+            : '');
+      const heading = taxYear
+        ? `Share your RouteWorth package for ${taxYear}`
+        : `Share your RouteWorth tax package`;
+      const steps = taxYear
+        ? `Open RouteWorth, tap <strong>Pulse</strong> → <strong>initial</strong> → <strong>Tax Packages</strong>, select <strong>${taxYear}</strong>, then tap <strong>Send Tax Package to Manrique &amp; Associates</strong> and confirm.`
+        : `Open RouteWorth, tap <strong>Pulse</strong> → <strong>initial</strong> → <strong>Tax Packages</strong>, select the relevant tax year, then tap <strong>Send Tax Package to Manrique &amp; Associates</strong> and confirm.`;
       el.innerHTML = `
         <div style="display:flex;align-items:flex-start;gap:14px">
           <div style="font-size:28px;flex-shrink:0">🚗</div>
           <div>
-            <div style="font-weight:700;font-size:14px;color:#1a2535;margin-bottom:4px">Share your RouteWorth package for ${yr}</div>
-            <div style="font-size:13px;color:#6b7a8f;margin-bottom:12px">
-              Open RouteWorth, tap <strong>Pulse</strong> → <strong>initial</strong> → <strong>Tax Packages</strong>,
-              select <strong>${yr}</strong>, then tap <strong>Send Tax Package to Manrique &amp; Associates</strong> and confirm.
-            </div>
+            <div style="font-weight:700;font-size:14px;color:#1a2535;margin-bottom:4px">${heading}</div>
+            <div style="font-size:13px;color:#6b7a8f;margin-bottom:12px">${steps}</div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               ${badge}
               <button onclick="navigateTo('cp-integrations')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">
@@ -2164,9 +2173,9 @@ async function renderClientIntegrations(container) {
   if (!c) { container.innerHTML = '<div style="padding:40px;color:#6b7a8f;text-align:center">No account linked.</div>'; return; }
 
   const hasRouteWorth = (c.services || []).includes('routeworth');
-  // Load engagement for tax year; fall back to prior year
+  // Load engagement for tax year — intentionally null when no active engagement; no fallback year
   const engData = await loadActiveEngagement(c.id);
-  const taxYear = engData ? engData.taxYear : (new Date().getFullYear() - 1);
+  const taxYear = engData ? engData.taxYear : null;
 
   // Pre-fetch packages so we can render the header badge correctly
   let pkgs = [];
@@ -2176,11 +2185,26 @@ async function renderClientIntegrations(container) {
     pkgs = data || [];
   }
   const hasAnyPkg = pkgs.length > 0;
-  const thisYearPkg = pkgs.find(p => p.tax_year && String(p.tax_year) === String(taxYear));
-  // "Connected" = verified account link (packages on file); "Package sharing available" = service enabled but no packages yet
+  // "Connected" = packages on file; "Package sharing available" = service enabled but no packages
   const connectionBadge = hasAnyPkg
     ? `<div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px">Connected</div>`
     : `<div style="background:#f0f4f8;color:#6b7a8f;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px">Package sharing available</div>`;
+
+  // Instructions heading and step list — year-specific only when engagement is active
+  const instrHeading = taxYear
+    ? `How to share your ${taxYear} tax package`
+    : `How to share your RouteWorth tax package`;
+  const instrSteps = taxYear
+    ? `<li>Open the <strong style="color:#1a2535">RouteWorth app</strong> on your phone</li>
+              <li>Tap <strong style="color:#1a2535">Pulse</strong> → <strong style="color:#1a2535">initial</strong> → <strong style="color:#1a2535">Tax Packages</strong></li>
+              <li>Select the year <strong style="color:#1a2535">${taxYear}</strong></li>
+              <li>Tap <strong style="color:#1a2535">Send Tax Package to Manrique &amp; Associates</strong></li>
+              <li>Review and confirm the consent screen</li>`
+    : `<li>Open the <strong style="color:#1a2535">RouteWorth app</strong> on your phone</li>
+              <li>Tap <strong style="color:#1a2535">Pulse</strong> → <strong style="color:#1a2535">initial</strong> → <strong style="color:#1a2535">Tax Packages</strong></li>
+              <li>Select the relevant tax year</li>
+              <li>Tap <strong style="color:#1a2535">Send Tax Package to Manrique &amp; Associates</strong></li>
+              <li>Review and confirm the consent screen</li>`;
 
   container.innerHTML = `
     <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
@@ -2207,13 +2231,9 @@ async function renderClientIntegrations(container) {
 
           <!-- Instructions -->
           <div style="padding:18px 22px;border-bottom:1px solid #f0ede8">
-            <div style="font-size:13px;font-weight:600;color:#1a2535;margin-bottom:8px">How to share your ${taxYear} tax package</div>
+            <div style="font-size:13px;font-weight:600;color:#1a2535;margin-bottom:8px">${instrHeading}</div>
             <ol style="margin:0;padding:0 0 0 18px;color:#6b7a8f;font-size:13px;line-height:1.7">
-              <li>Open the <strong style="color:#1a2535">RouteWorth app</strong> on your phone</li>
-              <li>Tap <strong style="color:#1a2535">Pulse</strong> → <strong style="color:#1a2535">initial</strong> → <strong style="color:#1a2535">Tax Packages</strong></li>
-              <li>Select the year <strong style="color:#1a2535">${taxYear}</strong></li>
-              <li>Tap <strong style="color:#1a2535">Send Tax Package to Manrique &amp; Associates</strong></li>
-              <li>Review and confirm the consent screen</li>
+              ${instrSteps}
             </ol>
           </div>
 
@@ -2244,7 +2264,7 @@ async function renderClientIntegrations(container) {
     const el = document.getElementById('cpint-rw-pkgs');
     if (el) {
       if (!pkgs.length) {
-        el.innerHTML = `<div style="padding:18px 22px;color:#6b7a8f;font-size:13px">No packages received yet. Share your ${taxYear} package from the RouteWorth app using the steps above.</div>`;
+        el.innerHTML = `<div style="padding:18px 22px;color:#6b7a8f;font-size:13px">No packages received yet. Share your tax package from the RouteWorth app using the steps above.</div>`;
       } else {
         el.innerHTML = `
           <div style="padding:12px 22px 6px">
@@ -2253,7 +2273,7 @@ async function renderClientIntegrations(container) {
           ${pkgs.map((p, idx) => {
             const yr = p.tax_year || '—';
             const date = p.received_at ? new Date(p.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-            const isThisYear = String(p.tax_year) === String(taxYear);
+            const isThisYear = taxYear && String(p.tax_year) === String(taxYear);
             return `<div style="display:flex;align-items:center;gap:12px;padding:10px 22px;${idx < pkgs.length-1 ? 'border-bottom:1px solid #f0ede8' : 'padding-bottom:16px'}${isThisYear ? ';background:rgba(46,158,107,.04)' : ''}">
               <span style="font-size:18px">📦</span>
               <div style="flex:1;min-width:0">
