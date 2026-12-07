@@ -502,6 +502,16 @@ tr:hover td { background: rgba(46,158,107,.04); }
           <span class="icon">💬</span> Messages
           <span class="badge" id="nav-messages-badge" hidden style="margin-left:auto;background:var(--red);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px"></span>
         </button>
+        <!-- Individual client portal nav (hidden for staff and business clients) -->
+        <button class="nav-item" data-screen="cp-home" id="nav-cp-home-btn" hidden>
+          <span class="icon">🏠</span> Home
+        </button>
+        <button class="nav-item" data-screen="cp-incometax" id="nav-cp-incometax-btn" hidden>
+          <span class="icon">🏛</span> Income Tax
+        </button>
+        <button class="nav-item" data-screen="cp-integrations" id="nav-cp-integrations-btn" hidden>
+          <span class="icon">🔗</span> Integrations
+        </button>
       </div>
 
       <div class="nav-divider" id="nav-payrolltax-divider"></div>
@@ -1120,19 +1130,40 @@ function showApp() {
     const payrollBtn = document.getElementById('nav-payroll-btn');
     if (payrollBtn) payrollBtn.hidden = !hasPayroll;
 
-    // Tax Returns — only for tax clients
+    // Tax Returns staff nav — hide for individual clients (they use cp-incometax)
     const taxBtn = document.getElementById('nav-tax-btn');
-    if (taxBtn) taxBtn.hidden = !hasTax;
+    if (taxBtn) taxBtn.hidden = true;
 
-    // Hide the whole Payroll & Tax section if neither applies
+    // Hide the whole Payroll & Tax section for clients
     const ptSection = document.getElementById('nav-payrolltax-section');
     const ptDivider = document.getElementById('nav-payrolltax-divider');
-    if (ptSection) ptSection.hidden = !hasPayroll && !hasTax;
-    if (ptDivider) ptDivider.hidden = !hasPayroll && !hasTax;
+    if (ptSection) ptSection.hidden = true;
+    if (ptDivider) ptDivider.hidden = true;
+
+    // Individual client portal nav
+    const cpHomeBtn = document.getElementById('nav-cp-home-btn');
+    const cpTaxBtn = document.getElementById('nav-cp-incometax-btn');
+    const cpIntBtn = document.getElementById('nav-cp-integrations-btn');
+    if (!isBusiness) {
+      // Hide generic Dashboard nav, show individual nav
+      const dashBtn = document.getElementById('nav-dashboard-btn');
+      if (dashBtn) dashBtn.hidden = true;
+      if (cpHomeBtn) cpHomeBtn.hidden = false;
+      if (cpTaxBtn) cpTaxBtn.hidden = false;
+      if (cpIntBtn) cpIntBtn.hidden = false;
+    } else {
+      if (cpHomeBtn) cpHomeBtn.hidden = true;
+      if (cpTaxBtn) cpTaxBtn.hidden = true;
+      if (cpIntBtn) cpIntBtn.hidden = true;
+    }
   }
 
   updateRouteWorthNav();
-  navigateTo('dashboard');
+
+  // Individual clients land on cp-home; others on dashboard
+  const isIndividual = !STATE.isStaff && STATE.clientRow &&
+    (STATE.clientRow.client_type || 'personal') !== 'business';
+  navigateTo(isIndividual ? 'cp-home' : 'dashboard');
 
   // Start notification badge polling (every 60 seconds)
   if (window._notifInterval) clearInterval(window._notifInterval);
@@ -1224,6 +1255,15 @@ function renderScreen(screen) {
       break;
     case 'messages':
       STATE.isStaff ? renderAdminMessages(container) : renderClientMessages(container);
+      break;
+    case 'cp-home':
+      renderClientPortalHome(container);
+      break;
+    case 'cp-incometax':
+      renderClientIncomeTax(container);
+      break;
+    case 'cp-integrations':
+      renderClientIntegrations(container);
       break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
@@ -1575,6 +1615,591 @@ async function renderDashboard(container) {
   }
 }
 
+// ════════════════════════════════════════════════════════════
+//  INDIVIDUAL CLIENT PORTAL — shared helpers
+// ════════════════════════════════════════════════════════════
+// Shared upload handler for individual client doc uploads
+async function cpUploadDocs(files, clientId, progressEl, afterCb) {
+  if (!files.length) return;
+  if (progressEl) progressEl.innerHTML = `<div style="padding:8px 0;font-size:13px;color:#6b7a8f">Uploading ${files.length} file(s)…</div>`;
+  let uploaded = 0, failed = 0;
+  for (const file of files) {
+    const ext = file.name.split('.').pop();
+    const path = `${clientId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+    const { error: upErr } = await sb.storage.from('client-documents').upload(path, file);
+    if (upErr) { failed++; continue; }
+    await sb.from('client_documents').insert({
+      client_id: clientId, file_name: file.name, file_path: path,
+      file_size: file.size, mime_type: file.type,
+      uploaded_by: (await sb.auth.getUser()).data.user?.id
+    });
+    uploaded++;
+  }
+  if (progressEl) {
+    progressEl.innerHTML = `<div style="padding:8px 0;font-size:13px;color:#2e9e6b">✓ ${uploaded} file(s) uploaded${failed ? ` · ${failed} failed` : ''}.</div>`;
+    setTimeout(() => { if (progressEl) progressEl.innerHTML = ''; }, 3000);
+  }
+  if (afterCb) await afterCb();
+}
+
+// ════════════════════════════════════════════════════════════
+//  INDIVIDUAL CLIENT PORTAL — HOME SCREEN
+// ════════════════════════════════════════════════════════════
+async function renderClientPortalHome(container) {
+  const c = STATE.clientRow;
+  if (!c) {
+    container.innerHTML = `<div style="padding:40px;text-align:center;color:#6b7a8f;font-size:14px">
+      Your account is not linked to a client record. Please contact Manrique &amp; Associates.
+    </div>`;
+    return;
+  }
+
+  const taxYear = new Date().getFullYear() - 1;
+  const firstName = (c.full_name || '').split(' ')[0] || 'there';
+
+  container.innerHTML = `
+    <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
+
+      <!-- Upload progress banner -->
+      <div id="cp-upload-progress" style="min-height:0;margin-bottom:0"></div>
+
+      <!-- Greeting row -->
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:24px;flex-wrap:wrap">
+        <div>
+          <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0 0 4px;line-height:1.2">
+            Hello, ${esc(firstName)} 👋
+          </h1>
+          <p style="font-size:13px;color:#6b7a8f;margin:0">
+            Here's what's happening with your <strong style="color:#1a2535">${taxYear} tax return</strong>.
+          </p>
+        </div>
+        <!-- Upload button -->
+        <label id="cp-home-upload-btn" style="
+          display:inline-flex;align-items:center;gap:7px;
+          background:#2563eb;color:#fff;border-radius:8px;
+          padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer;
+          transition:background .15s;white-space:nowrap;flex-shrink:0
+        " onmouseenter="this.style.background='#1d4ed8'" onmouseleave="this.style.background='#2563eb'">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Upload document
+          <input type="file" id="cp-home-upload-input" style="display:none" multiple
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
+        </label>
+      </div>
+
+      <!-- Return status card -->
+      <div id="cp-status-card" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px;margin-bottom:20px">
+        <span class="spinner" style="width:14px;height:14px"></span>
+      </div>
+
+      <!-- What we need from you -->
+      <div style="margin-bottom:20px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">What we need from you</span>
+          <span id="cp-checklist-badge" style="font-size:12px;color:#6b7a8f"></span>
+        </div>
+        <div id="cp-checklist-area" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- Tasks (if any) -->
+      <div id="cp-tasks-wrapper" style="margin-bottom:20px" hidden>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">Your to-do list</div>
+        <div id="cp-tasks-area" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- Recent documents -->
+      <div style="margin-bottom:20px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Your documents</span>
+          <span id="cp-docs-badge" style="font-size:12px;color:#6b7a8f"></span>
+        </div>
+        <div id="cp-docs-area" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+    </div>`;
+
+  // Wire upload
+  const inp = document.getElementById('cp-home-upload-input');
+  if (inp) inp.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files);
+    e.target.value = '';
+    const prog = document.getElementById('cp-upload-progress');
+    await cpUploadDocs(files, c.id, prog, loadCpDocs);
+  });
+
+  // Load return status
+  async function loadCpStatus() {
+    const el = document.getElementById('cp-status-card');
+    if (!el) return;
+    // Try to find an active tax engagement from client_tasks (engagement marker) or client row
+    const { data: tasks } = await sb.from('client_tasks')
+      .select('*').eq('client_id', c.id).order('created_at', { ascending: false }).limit(50);
+
+    // Derive status from tasks
+    const pending = (tasks || []).filter(t => !t.completed).length;
+    const total = (tasks || []).length;
+    let statusLabel = 'In Progress';
+    let statusColor = '#c9963a';
+    let statusBg = 'rgba(201,150,58,.12)';
+    let statusIcon = '⏳';
+
+    if (!total) {
+      statusLabel = 'Getting Started';
+      statusColor = '#6b7a8f';
+      statusBg = '#f0f4f8';
+      statusIcon = '📋';
+    } else if (pending === 0) {
+      statusLabel = 'Under Review';
+      statusColor = '#2563eb';
+      statusBg = 'rgba(37,99,235,.1)';
+      statusIcon = '🔍';
+    } else if (pending > 0 && pending === total) {
+      statusLabel = 'Action Needed';
+      statusColor = '#dc2626';
+      statusBg = 'rgba(220,38,38,.1)';
+      statusIcon = '⚠️';
+    }
+
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:6px">
+            ${taxYear} Tax Return
+          </div>
+          <div style="font-size:18px;font-weight:700;color:#0f1f3d;line-height:1.1">
+            ${esc(c.full_name)}
+          </div>
+          <div style="font-size:12px;color:#6b7a8f;margin-top:3px">Individual • ${taxYear} Federal &amp; State</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <div style="display:inline-flex;align-items:center;gap:6px;background:${statusBg};color:${statusColor};font-size:12px;font-weight:700;padding:5px 12px;border-radius:20px">
+            ${statusIcon} ${statusLabel}
+          </div>
+          <button onclick="navigateTo('cp-incometax')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">
+            View details →
+          </button>
+        </div>
+      </div>`;
+  }
+
+  // Load checklist
+  async function loadCpChecklist() {
+    const areaEl = document.getElementById('cp-checklist-area');
+    const badge = document.getElementById('cp-checklist-badge');
+    if (!areaEl) return;
+
+    let { data: items } = await sb.from('client_checklist_items')
+      .select('*').eq('client_id', c.id).order('sort_order').order('created_at');
+
+    // Seed from template if empty
+    if (!items || !items.length) {
+      const { data: tmpl } = await sb.from('checklist_templates')
+        .select('*').eq('portal_type', 'personal').eq('is_active', true).order('sort_order');
+      if (tmpl && tmpl.length) {
+        const rows = tmpl.map(t => ({
+          client_id: c.id, title: t.title, description: t.description, sort_order: t.sort_order
+        }));
+        const { data: seeded } = await sb.from('client_checklist_items').insert(rows).select();
+        items = seeded || [];
+      }
+    }
+
+    if (!items || !items.length) {
+      areaEl.innerHTML = `<div style="padding:24px 20px;text-align:center;color:#6b7a8f;font-size:13px">
+        <div style="font-size:28px;margin-bottom:8px">📋</div>
+        Your tax preparer will add checklist items soon.
+      </div>`;
+      return;
+    }
+
+    const done = items.filter(i => i.is_checked).length;
+    const pct = Math.round((done / items.length) * 100);
+    if (badge) badge.textContent = `${done} of ${items.length} complete`;
+
+    areaEl.innerHTML = `
+      <div style="padding:16px 20px 12px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <span style="font-size:12px;color:#6b7a8f">${done} of ${items.length} items gathered</span>
+          <span style="font-size:12px;font-weight:700;color:${pct===100?'#2e9e6b':'#2563eb'}">${pct}%</span>
+        </div>
+        <div style="height:5px;background:#f0ede8;border-radius:3px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:${pct===100?'#2e9e6b':'#2563eb'};border-radius:3px;transition:width .4s"></div>
+        </div>
+      </div>
+      ${items.map((it, idx) => `
+        <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 20px;${idx < items.length-1 ? 'border-bottom:1px solid #f0ede8' : ''};${it.is_checked ? 'opacity:.6' : ''}">
+          <input type="checkbox" data-item-id="${esc(it.id)}" ${it.is_checked ? 'checked' : ''}
+            style="width:18px;height:18px;margin-top:2px;cursor:pointer;accent-color:#2563eb;flex-shrink:0"
+            onchange="cpToggleChecklist(this)">
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:600;font-size:14px;color:#1a2535;${it.is_checked ? 'text-decoration:line-through;color:#6b7a8f' : ''}">${esc(it.title)}</div>
+            ${it.description ? `<div style="font-size:12px;color:#6b7a8f;margin-top:3px">${esc(it.description)}</div>` : ''}
+            ${it.is_checked && it.checked_at ? `<div style="font-size:11px;color:#2e9e6b;margin-top:4px;font-weight:600">✓ Done ${new Date(it.checked_at).toLocaleDateString()}</div>` : ''}
+          </div>
+        </div>`).join('')}`;
+
+    window.cpToggleChecklist = async function(cb) {
+      cb.disabled = true;
+      await sb.from('client_checklist_items').update({
+        is_checked: cb.checked,
+        checked_at: cb.checked ? new Date().toISOString() : null
+      }).eq('id', cb.dataset.itemId);
+      await loadCpChecklist();
+    };
+  }
+
+  // Load tasks
+  async function loadCpTasks() {
+    const { data: tasks } = await sb.from('client_tasks')
+      .select('*').eq('client_id', c.id)
+      .order('completed').order('priority', { ascending: false }).order('due_date', { nullsFirst: false });
+    const wrapper = document.getElementById('cp-tasks-wrapper');
+    const areaEl = document.getElementById('cp-tasks-area');
+    if (!areaEl || !wrapper) return;
+    if (!tasks || !tasks.length) { wrapper.hidden = true; return; }
+    wrapper.hidden = false;
+    areaEl.innerHTML = tasks.map((t, idx) => {
+      const priorityColor = { urgent: '#dc2626', normal: '#c9963a', low: '#6b7a8f' }[t.priority] || '#6b7a8f';
+      const priorityLabel = { urgent: '🔴 Urgent', normal: '🟡 Normal', low: '⚪ Low' }[t.priority] || '';
+      const due = t.due_date ? ` · Due ${new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
+      return `<div style="display:flex;align-items:flex-start;gap:12px;padding:12px 20px;${idx < tasks.length-1 ? 'border-bottom:1px solid #f0ede8' : ''};${t.completed ? 'opacity:.5' : ''}">
+        <input type="checkbox" data-task-id="${esc(t.id)}" ${t.completed ? 'checked' : ''}
+          style="width:18px;height:18px;margin-top:2px;cursor:pointer;accent-color:#2e9e6b"
+          onchange="toggleClientTask(this)">
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:14px;color:#1a2535;${t.completed ? 'text-decoration:line-through' : ''}">${esc(t.title)}</div>
+          ${t.description ? `<div style="font-size:12px;color:#6b7a8f;margin-top:2px">${esc(t.description)}</div>` : ''}
+          <div style="font-size:11px;color:${priorityColor};margin-top:4px;font-weight:600">${priorityLabel}${due}</div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  // Load documents
+  async function loadCpDocs() {
+    const areaEl = document.getElementById('cp-docs-area');
+    const badge = document.getElementById('cp-docs-badge');
+    if (!areaEl) return;
+    const { data: docs } = await sb.from('client_documents')
+      .select('*').eq('client_id', c.id).order('uploaded_at', { ascending: false });
+    if (badge) badge.textContent = docs && docs.length ? `${docs.length} file${docs.length !== 1 ? 's' : ''}` : '';
+    if (!docs || !docs.length) {
+      areaEl.innerHTML = `<div style="padding:24px 20px;text-align:center;color:#6b7a8f;font-size:13px">
+        <div style="font-size:28px;margin-bottom:8px">📂</div>
+        No documents yet. Use the Upload button above to get started.
+      </div>`;
+      return;
+    }
+    areaEl.innerHTML = docs.map((d, idx) => {
+      const icon = d.mime_type?.startsWith('image/') ? '🖼️' : d.mime_type === 'application/pdf' ? '📄' : '📎';
+      const size = d.file_size ? `${(d.file_size/1024).toFixed(0)} KB` : '';
+      const date = d.uploaded_at ? new Date(d.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+      return `<div style="display:flex;align-items:center;gap:12px;padding:12px 20px;${idx < docs.length-1 ? 'border-bottom:1px solid #f0ede8' : ''}">
+        <span style="font-size:22px;flex-shrink:0">${icon}</span>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:13px;color:#1a2535;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.file_name)}</div>
+          <div style="font-size:11px;color:#6b7a8f;margin-top:2px">${[size, date].filter(Boolean).join(' · ')}</div>
+        </div>
+        <button onclick="openClientDoc('${esc(d.file_path)}')" style="background:none;border:1px solid #e2e8ef;color:#1a2535;font-size:11px;font-weight:600;padding:4px 10px;border-radius:6px;cursor:pointer;white-space:nowrap">View</button>
+      </div>`;
+    }).join('');
+  }
+
+  await Promise.all([loadCpStatus(), loadCpChecklist(), loadCpTasks(), loadCpDocs()]);
+}
+
+// ════════════════════════════════════════════════════════════
+//  INDIVIDUAL CLIENT PORTAL — INCOME TAX SCREEN
+// ════════════════════════════════════════════════════════════
+async function renderClientIncomeTax(container) {
+  const c = STATE.clientRow;
+  if (!c) { container.innerHTML = '<div style="padding:40px;color:#6b7a8f;text-align:center">No account linked.</div>'; return; }
+
+  const taxYear = new Date().getFullYear() - 1;
+  const hasRouteWorth = (c.services || []).includes('routeworth');
+
+  container.innerHTML = `
+    <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
+
+      <!-- Page header -->
+      <div style="margin-bottom:24px">
+        <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0 0 4px">Income Tax</h1>
+        <p style="font-size:13px;color:#6b7a8f;margin:0">Your ${taxYear} federal and state tax return</p>
+      </div>
+
+      <!-- Return summary -->
+      <div id="cpit-status-wrap" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px;margin-bottom:20px">
+        <span class="spinner" style="width:14px;height:14px"></span>
+      </div>
+
+      <!-- RouteWorth section (if applicable) -->
+      ${hasRouteWorth ? `
+      <div style="margin-bottom:20px">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">RouteWorth — Gig Income &amp; Mileage</div>
+        <div id="cpit-rw-card" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px">
+          <span class="spinner" style="width:14px;height:14px"></span>
+        </div>
+      </div>` : ''}
+
+      <!-- Prior returns -->
+      <div style="margin-bottom:20px">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">Prior Year Returns</div>
+        <div id="cpit-prior-wrap" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- Document checklist shortcut -->
+      <div style="margin-bottom:20px">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">Document Checklist</div>
+        <div id="cpit-checklist-wrap" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
+          <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+    </div>`;
+
+  // Load return status
+  async function loadCpitStatus() {
+    const el = document.getElementById('cpit-status-wrap');
+    if (!el) return;
+    const { data: tasks } = await sb.from('client_tasks')
+      .select('*').eq('client_id', c.id).order('created_at', { ascending: false }).limit(50);
+    const pending = (tasks || []).filter(t => !t.completed).length;
+    const total = (tasks || []).length;
+    let statusLabel = 'In Progress', statusColor = '#c9963a', statusBg = 'rgba(201,150,58,.12)', statusIcon = '⏳';
+    if (!total) { statusLabel = 'Getting Started'; statusColor = '#6b7a8f'; statusBg = '#f0f4f8'; statusIcon = '📋'; }
+    else if (pending === 0) { statusLabel = 'Under Review'; statusColor = '#2563eb'; statusBg = 'rgba(37,99,235,.1)'; statusIcon = '🔍'; }
+    else if (pending === total) { statusLabel = 'Action Needed'; statusColor = '#dc2626'; statusBg = 'rgba(220,38,38,.1)'; statusIcon = '⚠️'; }
+
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:6px">Return Status</div>
+          <div style="display:inline-flex;align-items:center;gap:6px;background:${statusBg};color:${statusColor};font-size:13px;font-weight:700;padding:6px 14px;border-radius:20px">
+            ${statusIcon} ${statusLabel}
+          </div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:11px;color:#6b7a8f;margin-bottom:4px">Tax year</div>
+          <div style="font-size:18px;font-weight:700;color:#0f1f3d">${taxYear}</div>
+        </div>
+      </div>
+      ${total ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid #f0ede8">
+        <div style="font-size:12px;color:#6b7a8f;margin-bottom:8px">Tasks</div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <div style="flex:1;height:5px;background:#f0ede8;border-radius:3px;overflow:hidden">
+            <div style="height:100%;width:${Math.round(((total-pending)/total)*100)}%;background:${pending===0?'#2e9e6b':'#2563eb'};border-radius:3px"></div>
+          </div>
+          <span style="font-size:12px;color:#6b7a8f;white-space:nowrap">${total-pending} of ${total} done</span>
+        </div>
+      </div>` : ''}`;
+  }
+
+  // Load RouteWorth package status
+  async function loadCpitRouteWorth() {
+    const el = document.getElementById('cpit-rw-card');
+    if (!el || !hasRouteWorth) return;
+    const { data: pkgs } = await sb.from('routeworth_packages')
+      .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(10);
+    const thisYearPkg = (pkgs || []).find(p => p.tax_year == taxYear || (p.tax_year && String(p.tax_year) === String(taxYear)));
+    if (thisYearPkg) {
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="font-size:28px">🚗</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth Package — ${taxYear}</div>
+            <div style="font-size:12px;color:#2e9e6b;margin-top:3px;font-weight:600">✓ Received by our office</div>
+            ${thisYearPkg.received_at ? `<div style="font-size:11px;color:#6b7a8f;margin-top:2px">Received ${new Date(thisYearPkg.received_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>` : ''}
+          </div>
+          <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Received</div>
+        </div>`;
+    } else {
+      el.innerHTML = `
+        <div style="display:flex;align-items:flex-start;gap:14px">
+          <div style="font-size:28px;flex-shrink:0">🚗</div>
+          <div>
+            <div style="font-weight:700;font-size:14px;color:#1a2535;margin-bottom:4px">Share your RouteWorth package for ${taxYear}</div>
+            <div style="font-size:13px;color:#6b7a8f;margin-bottom:12px">
+              Open RouteWorth, go to <strong>Tax Packages</strong>, select the <strong>${taxYear}</strong> year,
+              and tap <strong>Share with Manrique &amp; Associates</strong>.
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <div style="background:#fff8ed;border:1px solid rgba(201,150,58,.3);color:#c9963a;font-size:11px;font-weight:700;padding:4px 10px;border-radius:12px;white-space:nowrap">Not yet received</div>
+              <button onclick="navigateTo('cp-integrations')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">
+                RouteWorth setup →
+              </button>
+            </div>
+          </div>
+        </div>`;
+    }
+  }
+
+  // Load prior returns
+  async function loadCpitPrior() {
+    const el = document.getElementById('cpit-prior-wrap');
+    if (!el) return;
+    const { data: docs } = await sb.from('client_documents')
+      .select('*').eq('client_id', c.id).eq('doc_type', 'prior_return')
+      .order('uploaded_at', { ascending: false });
+    if (!docs || !docs.length) {
+      el.innerHTML = `<div style="padding:20px 22px;color:#6b7a8f;font-size:13px">
+        No prior year returns on file yet. Your preparer will upload them when available.
+      </div>`;
+      return;
+    }
+    el.innerHTML = docs.map((d, idx) => {
+      const date = d.uploaded_at ? new Date(d.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+      return `<div style="display:flex;align-items:center;gap:12px;padding:12px 22px;${idx < docs.length-1 ? 'border-bottom:1px solid #f0ede8' : ''}">
+        <span style="font-size:20px">📄</span>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:13px;color:#1a2535;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.file_name)}</div>
+          ${date ? `<div style="font-size:11px;color:#6b7a8f;margin-top:1px">${date}</div>` : ''}
+        </div>
+        <button onclick="openClientDoc('${esc(d.file_path)}')" style="background:none;border:1px solid #e2e8ef;color:#1a2535;font-size:11px;font-weight:600;padding:4px 10px;border-radius:6px;cursor:pointer">View</button>
+      </div>`;
+    }).join('');
+  }
+
+  // Load checklist summary
+  async function loadCpitChecklist() {
+    const el = document.getElementById('cpit-checklist-wrap');
+    if (!el) return;
+    let { data: items } = await sb.from('client_checklist_items')
+      .select('*').eq('client_id', c.id).order('sort_order').order('created_at');
+    if (!items || !items.length) {
+      el.innerHTML = `<div style="padding:16px 22px;display:flex;align-items:center;justify-content:space-between">
+        <span style="font-size:13px;color:#6b7a8f">No checklist items yet</span>
+        <button onclick="navigateTo('cp-home')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">Go to Home →</button>
+      </div>`;
+      return;
+    }
+    const done = items.filter(i => i.is_checked).length;
+    const pct = Math.round((done / items.length) * 100);
+    el.innerHTML = `<div style="padding:16px 22px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <span style="font-size:13px;font-weight:600;color:#1a2535">${done} of ${items.length} items gathered</span>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font-size:12px;font-weight:700;color:${pct===100?'#2e9e6b':'#2563eb'}">${pct}%</span>
+          <button onclick="navigateTo('cp-home')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">View all →</button>
+        </div>
+      </div>
+      <div style="height:5px;background:#f0ede8;border-radius:3px;overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:${pct===100?'#2e9e6b':'#2563eb'};border-radius:3px;transition:width .4s"></div>
+      </div>
+    </div>`;
+  }
+
+  await Promise.all([loadCpitStatus(), loadCpitRouteWorth(), loadCpitPrior(), loadCpitChecklist()]);
+}
+
+// ════════════════════════════════════════════════════════════
+//  INDIVIDUAL CLIENT PORTAL — INTEGRATIONS SCREEN
+// ════════════════════════════════════════════════════════════
+async function renderClientIntegrations(container) {
+  const c = STATE.clientRow;
+  if (!c) { container.innerHTML = '<div style="padding:40px;color:#6b7a8f;text-align:center">No account linked.</div>'; return; }
+
+  const hasRouteWorth = (c.services || []).includes('routeworth');
+  const taxYear = new Date().getFullYear() - 1;
+
+  container.innerHTML = `
+    <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
+      <div style="margin-bottom:24px">
+        <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0 0 4px">Integrations</h1>
+        <p style="font-size:13px;color:#6b7a8f;margin:0">Connected apps and data sources</p>
+      </div>
+
+      ${hasRouteWorth ? `
+      <!-- RouteWorth -->
+      <div style="margin-bottom:20px">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">RouteWorth</div>
+        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
+
+          <!-- Header -->
+          <div style="padding:18px 22px;border-bottom:1px solid #f0ede8;display:flex;align-items:center;gap:12px">
+            <div style="width:40px;height:40px;background:#0f1f3d;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🚗</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth</div>
+              <div style="font-size:12px;color:#6b7a8f;margin-top:1px">Mileage tracking &amp; gig income</div>
+            </div>
+            <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px">Connected</div>
+          </div>
+
+          <!-- Instructions -->
+          <div style="padding:18px 22px;border-bottom:1px solid #f0ede8">
+            <div style="font-size:13px;font-weight:600;color:#1a2535;margin-bottom:8px">How to share your ${taxYear} tax package</div>
+            <ol style="margin:0;padding:0 0 0 18px;color:#6b7a8f;font-size:13px;line-height:1.7">
+              <li>Open the <strong style="color:#1a2535">RouteWorth app</strong> on your phone</li>
+              <li>Tap <strong style="color:#1a2535">Pulse</strong> → <strong style="color:#1a2535">Taxes</strong></li>
+              <li>Select the year <strong style="color:#1a2535">${taxYear}</strong></li>
+              <li>Tap <strong style="color:#1a2535">Send Tax Package to Manrique &amp; Associates</strong></li>
+              <li>Review and confirm the consent screen</li>
+            </ol>
+          </div>
+
+          <!-- Package list -->
+          <div id="cpint-rw-pkgs">
+            <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
+          </div>
+        </div>
+      </div>` : `
+      <!-- RouteWorth not enabled -->
+      <div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:28px 24px;text-align:center;margin-bottom:20px">
+        <div style="font-size:36px;margin-bottom:10px">🚗</div>
+        <div style="font-weight:600;font-size:15px;color:#1a2535;margin-bottom:6px">RouteWorth not enabled</div>
+        <div style="font-size:13px;color:#6b7a8f">Ask your tax preparer to enable RouteWorth integration if you use the app.</div>
+      </div>`}
+
+      <!-- Messages shortcut -->
+      <div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:18px 22px;display:flex;align-items:center;gap:14px">
+        <div style="font-size:28px">💬</div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:600;font-size:14px;color:#1a2535">Questions? Message your preparer</div>
+          <div style="font-size:12px;color:#6b7a8f;margin-top:2px">We typically reply within one business day.</div>
+        </div>
+        <button onclick="navigateTo('messages')" style="background:#2563eb;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;padding:7px 14px;cursor:pointer;white-space:nowrap">Message us</button>
+      </div>
+    </div>`;
+
+  // Load RouteWorth packages
+  if (hasRouteWorth) {
+    async function loadCpintPackages() {
+      const el = document.getElementById('cpint-rw-pkgs');
+      if (!el) return;
+      const { data: pkgs } = await sb.from('routeworth_packages')
+        .select('*').eq('client_id', c.id).order('received_at', { ascending: false }).limit(10);
+      if (!pkgs || !pkgs.length) {
+        el.innerHTML = `<div style="padding:18px 22px;color:#6b7a8f;font-size:13px">No packages received yet. Share your ${taxYear} package from the RouteWorth app.</div>`;
+        return;
+      }
+      el.innerHTML = `
+        <div style="padding:12px 22px 6px">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:8px">Packages received</div>
+        </div>
+        ${pkgs.map((p, idx) => {
+          const yr = p.tax_year || '—';
+          const date = p.received_at ? new Date(p.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+          return `<div style="display:flex;align-items:center;gap:12px;padding:10px 22px;${idx < pkgs.length-1 ? 'border-bottom:1px solid #f0ede8' : 'padding-bottom:16px'}">
+            <span style="font-size:18px">📦</span>
+            <div style="flex:1;min-width:0">
+              <div style="font-weight:600;font-size:13px;color:#1a2535">${yr} Tax Package</div>
+              ${date ? `<div style="font-size:11px;color:#6b7a8f;margin-top:1px">Received ${date}</div>` : ''}
+            </div>
+            <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;white-space:nowrap">✓ Received</div>
+          </div>`;
+        }).join('')}`;
+    }
+    await loadCpintPackages();
+  }
+}
+
 // ── CLIENT PORTAL DASHBOARD ────────────────────────────────
 async function renderClientPortalDashboard(container) {
   const c = STATE.clientRow;
@@ -1593,214 +2218,9 @@ async function renderClientPortalDashboard(container) {
     : `<span style="background:var(--accent);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:10px">👤 Individual</span>`;
 
   if (!isBusiness) {
-    // ── INDIVIDUAL / TAX CLIENT PORTAL ──────────────────────────────
-    container.innerHTML = pageShell('My Account', `<div class="page-sub" style="display:flex;align-items:center;gap:8px">${esc(c.full_name)}${typeTag}</div>`, '', `
-      <div class="card" style="margin-bottom:20px">
-        <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-          <span>📋 Tax Document Checklist</span>
-          <span id="checklist-badge" style="font-size:12px;color:var(--muted)"></span>
-        </div>
-        <div style="padding:12px 22px 6px;font-size:13px;color:var(--muted)">
-          Please gather and upload each document below so we can prepare your ${new Date().getFullYear() - 1} tax return.
-          Check each item off as you complete it.
-        </div>
-        <div class="card-body" id="checklist-list"><span class="spinner"></span></div>
-      </div>
-
-      ${hasRouteWorth ? `
-      <div class="card" style="margin-bottom:20px">
-        <div class="card-h">🚗 RouteWorth — Mileage &amp; Gig Income</div>
-        <div class="card-body">
-          <div style="font-size:13px;color:var(--muted);margin-bottom:12px">
-            Your mileage and gig income records are tracked in the RouteWorth app.
-            Please make sure your RouteWorth data is up to date — we'll pull your annual summary directly.
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <div style="padding:10px 16px;background:var(--bg);border-radius:8px;border:1px solid var(--border);font-size:12px">
-              📱 Keep the RouteWorth app updated with all your trips
-            </div>
-            <div style="padding:10px 16px;background:var(--bg);border-radius:8px;border:1px solid var(--border);font-size:12px">
-              🧾 Upload any platform income summaries (Uber, Lyft, DoorDash, etc.)
-            </div>
-          </div>
-        </div>
-      </div>` : ''}
-
-      <div class="card" style="margin-bottom:20px">
-        <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-          <span>📁 My Documents</span>
-          <label class="btn btn-primary" style="font-size:12px;padding:6px 14px;cursor:pointer">
-            ⬆️ Upload File
-            <input type="file" id="doc-upload-input" style="display:none" multiple
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
-          </label>
-        </div>
-        <div id="doc-upload-progress" style="padding:0 22px;min-height:0"></div>
-        <div class="card-body" id="docs-list"><span class="spinner"></span></div>
-      </div>
-
-      <div class="card" style="margin-bottom:20px">
-        <div class="card-h" style="display:flex;justify-content:space-between;align-items:center">
-          <span>📋 To-Do List</span>
-          <span id="tasks-badge" style="font-size:12px;color:var(--muted)"></span>
-        </div>
-        <div class="card-body" id="tasks-list"><span class="spinner"></span></div>
-      </div>
-
-      <div class="card">
-        <div class="card-h">Your Firm</div>
-        <div class="card-body">
-          <div style="font-weight:600;font-size:15px">Manrique &amp; Associates LLC</div>
-          <div style="font-size:13px;color:var(--muted);margin-top:4px">Questions about your return? Reply to any email from our office or visit manriqueassociates.com.</div>
-        </div>
-      </div>
-    `);
-
-    // ── Load checklist ──
-    async function loadChecklist() {
-      const el = document.getElementById('checklist-list');
-      const badge = document.getElementById('checklist-badge');
-      if (!el) return;
-      let { data: items } = await sb.from('client_checklist_items')
-        .select('*').eq('client_id', c.id).order('sort_order').order('created_at');
-      // If client has no checklist items yet, seed from template
-      if (!items || !items.length) {
-        const { data: tmpl } = await sb.from('checklist_templates')
-          .select('*').eq('portal_type', 'personal').eq('is_active', true).order('sort_order');
-        if (tmpl && tmpl.length) {
-          const rows = tmpl.map(t => ({
-            client_id: c.id, title: t.title, description: t.description, sort_order: t.sort_order
-          }));
-          const { data: seeded } = await sb.from('client_checklist_items').insert(rows).select();
-          items = seeded || [];
-        }
-      }
-      if (!items || !items.length) {
-        el.innerHTML = '<div class="empty" style="padding:20px 0"><div class="empty-icon">📋</div>No checklist items yet. Your tax preparer will set these up for you.</div>';
-        return;
-      }
-      const done = items.filter(i => i.is_checked).length;
-      if (badge) badge.textContent = `${done}/${items.length} complete`;
-      const pct = Math.round((done / items.length) * 100);
-      el.innerHTML = `
-        <div style="padding:0 0 16px">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-            <span style="font-size:12px;font-weight:600;color:var(--muted)">${done} of ${items.length} items complete</span>
-            <span style="font-size:12px;font-weight:700;color:${pct===100?'var(--green)':'var(--accent)'}">${pct}%</span>
-          </div>
-          <div style="height:6px;background:var(--bg);border-radius:3px;overflow:hidden;border:1px solid var(--border)">
-            <div style="height:100%;width:${pct}%;background:${pct===100?'var(--green)':'var(--accent)'};border-radius:3px;transition:width .4s"></div>
-          </div>
-        </div>
-        ${items.map(it => `
-          <div style="display:flex;align-items:flex-start;gap:12px;padding:14px 0;border-bottom:1px solid var(--border);${it.is_checked ? 'opacity:.6' : ''}">
-            <input type="checkbox" data-item-id="${esc(it.id)}" ${it.is_checked ? 'checked' : ''}
-              style="width:20px;height:20px;margin-top:1px;cursor:pointer;accent-color:var(--green);flex-shrink:0"
-              onchange="toggleChecklist(this)">
-            <div style="flex:1">
-              <div style="font-weight:600;font-size:14px;${it.is_checked ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(it.title)}</div>
-              ${it.description ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(it.description)}</div>` : ''}
-              ${it.is_checked && it.checked_at ? `<div style="font-size:11px;color:var(--green);margin-top:4px;font-weight:600">✓ Marked complete ${new Date(it.checked_at).toLocaleDateString()}</div>` : ''}
-            </div>
-          </div>`).join('')}`;
-    }
-
-    window.toggleChecklist = async function(cb) {
-      const id = cb.dataset.itemId;
-      const checked = cb.checked;
-      cb.disabled = true;
-      await sb.from('client_checklist_items').update({
-        is_checked: checked,
-        checked_at: checked ? new Date().toISOString() : null
-      }).eq('id', id);
-      await loadChecklist();
-    };
-
-    // ── Load tasks (individual) ──
-    async function loadTasks() {
-      const { data: tasks } = await sb.from('client_tasks')
-        .select('*').eq('client_id', c.id).order('completed').order('priority', { ascending: false }).order('due_date', { nullsFirst: false });
-      const el = document.getElementById('tasks-list');
-      const badge = document.getElementById('tasks-badge');
-      if (!el) return;
-      if (!tasks || !tasks.length) {
-        el.innerHTML = '<div class="empty" style="padding:20px 0"><div class="empty-icon">✅</div>No tasks assigned yet.</div>';
-        if (badge) badge.textContent = '';
-        return;
-      }
-      const pending = tasks.filter(t => !t.completed).length;
-      if (badge) badge.textContent = pending ? `${pending} pending` : 'All done ✓';
-      el.innerHTML = tasks.map(t => {
-        const priorityColor = { urgent: 'var(--red)', normal: 'var(--gold)', low: 'var(--muted)' }[t.priority] || 'var(--muted)';
-        const priorityLabel = { urgent: '🔴 Urgent', normal: '🟡 Normal', low: '⚪ Low' }[t.priority] || '';
-        const due = t.due_date ? `· Due ${new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
-        return `<div style="display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);${t.completed ? 'opacity:.5' : ''}">
-          <input type="checkbox" data-task-id="${esc(t.id)}" ${t.completed ? 'checked' : ''}
-            style="width:18px;height:18px;margin-top:2px;cursor:pointer;accent-color:var(--green)"
-            onchange="toggleClientTask(this)">
-          <div style="flex:1">
-            <div style="font-weight:600;font-size:14px;${t.completed ? 'text-decoration:line-through' : ''}">${esc(t.title)}</div>
-            ${t.description ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(t.description)}</div>` : ''}
-            <div style="font-size:11px;color:${priorityColor};margin-top:4px;font-weight:600">${priorityLabel} ${due}</div>
-          </div>
-        </div>`;
-      }).join('');
-    }
-
-    // ── Load documents (individual) ──
-    async function loadDocs() {
-      const { data: docs } = await sb.from('client_documents')
-        .select('*').eq('client_id', c.id).order('uploaded_at', { ascending: false });
-      const el = document.getElementById('docs-list');
-      if (!el) return;
-      if (!docs || !docs.length) {
-        el.innerHTML = '<div class="empty" style="padding:20px 0"><div class="empty-icon">📂</div>No documents uploaded yet.</div>';
-        return;
-      }
-      el.innerHTML = docs.map(d => {
-        const icon = d.mime_type?.startsWith('image/') ? '🖼️' : d.mime_type === 'application/pdf' ? '📄' : '📎';
-        const size = d.file_size ? `${(d.file_size/1024).toFixed(0)} KB` : '';
-        const date = d.uploaded_at ? new Date(d.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-        return `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">
-          <span style="font-size:20px">${icon}</span>
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.file_name)}</div>
-            <div style="font-size:11px;color:var(--muted)">${size}${size && date ? ' · ' : ''}${date}</div>
-          </div>
-          <button class="btn" style="font-size:11px;padding:4px 10px" onclick="openClientDoc('${esc(d.file_path)}')">View</button>
-        </div>`;
-      }).join('');
-    }
-
-    await loadChecklist();
-    await loadTasks();
-    await loadDocs();
-
-    // Wire up doc upload for individual portal
-    const uploadInput = document.getElementById('doc-upload-input');
-    if (uploadInput) uploadInput.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files);
-      if (!files.length) return;
-      const prog = document.getElementById('doc-upload-progress');
-      if (prog) prog.innerHTML = `<div style="padding:8px 0;font-size:13px;color:var(--muted)">Uploading ${files.length} file(s)…</div>`;
-      let uploaded = 0, failed = 0;
-      for (const file of files) {
-        const ext = file.name.split('.').pop();
-        const path = `${c.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error: upErr } = await sb.storage.from('client-documents').upload(path, file);
-        if (upErr) { failed++; continue; }
-        await sb.from('client_documents').insert({
-          client_id: c.id, file_name: file.name, file_path: path,
-          file_size: file.size, mime_type: file.type,
-          uploaded_by: (await sb.auth.getUser()).data.user?.id
-        });
-        uploaded++;
-      }
-      if (prog) prog.innerHTML = `<div style="padding:8px 0;font-size:13px;color:var(--green)">✓ ${uploaded} file(s) uploaded${failed ? ` · ${failed} failed` : ''}.</div>`;
-      e.target.value = '';
-      setTimeout(() => { if (prog) prog.innerHTML = ''; }, 3000);
-      await loadDocs();
-    });
+    // Individual clients now render via renderClientPortalHome() / renderClientIncomeTax() / renderClientIntegrations()
+    // renderClientPortalDashboard is called only for business clients now.
+    // Individual landing is handled by renderClientPortalHome.
     return;
   }
 
