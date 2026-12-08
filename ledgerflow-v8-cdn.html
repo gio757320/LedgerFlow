@@ -7745,6 +7745,9 @@ async function renderBankImport(container) {
     return;
   }
 
+  // Sync the topbar Scope dropdown to the active client (same behaviour as Documents)
+  updateClientDropdown();
+
   // Resolve client name for display
   const biClientName = (STATE.clientRows || []).find(c => c.id === clientId)?.full_name || 'Selected Client';
 
@@ -7758,8 +7761,8 @@ async function renderBankImport(container) {
           Supports Bank of America, Chase, Wells Fargo, Citi, Capital One, and most banks.
         </p>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;background:rgba(30,64,175,.08);border:1.5px solid rgba(30,64,175,.18);flex-wrap:wrap">
-        <span style="font-size:13px;font-weight:700;color:var(--navy)">👤 ${esc(biClientName)}</span>
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;background:var(--surface);border:1.5px solid var(--accent);flex-wrap:wrap">
+        <span style="font-size:13px;font-weight:700;color:var(--text)">👤 ${esc(biClientName)}</span>
         <span style="color:var(--border)">│</span>
         <span id="bi-acct-chip" style="font-size:12px;color:var(--muted)">No bank account selected</span>
       </div>
@@ -7792,7 +7795,7 @@ async function renderBankImport(container) {
       <div style="font-size:18px">🏧</div>
       <div style="flex:1;min-width:200px">
         <label style="display:block;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">Which bank account are these transactions from?</label>
-        <select id="bi-cash-acct" onchange="BI.selectedCashAcctId=this.value;(function(sel){const chip=document.getElementById('bi-acct-chip');if(chip){const opt=sel.options[sel.selectedIndex];chip.textContent=sel.value?'🏧 '+opt.text:'No bank account selected';chip.style.color=sel.value?'var(--navy)':'var(--muted)'}})(this)"
+        <select id="bi-cash-acct" onchange="BI.selectedCashAcctId=this.value;(function(sel){const chip=document.getElementById('bi-acct-chip');if(chip){const opt=sel.options[sel.selectedIndex];chip.textContent=sel.value?'🏧 '+opt.text:'No bank account selected';chip.style.color=sel.value?'var(--text)':'var(--muted)'}})(this)"
           style="width:100%;padding:8px 12px;border-radius:7px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:13px">
           <option value="">— Select a bank / cash account —</option>
         </select>
@@ -7903,7 +7906,7 @@ function handleBIFile(file) {
       const chip = document.getElementById('bi-acct-chip');
       if (chip) {
         chip.textContent = '🏧 ' + (assetAccts[0].account_number ? assetAccts[0].account_number + ' · ' : '') + assetAccts[0].name;
-        chip.style.color = 'var(--navy)';
+        chip.style.color = 'var(--text)';
       }
     } else {
       BI.selectedCashAcctId = '';
