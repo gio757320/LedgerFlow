@@ -6514,8 +6514,55 @@ async function renderTax(container) {
       priorHtml = '<div style="color:var(--muted);font-size:13px;padding:12px 0">No prior year returns uploaded yet.</div>';
     }
 
+    // Load published deliveries for this client
+    const clientId = STATE.clientRow?.id;
+    let deliveriesHtml = '';
+    if (clientId) {
+      const { data: pubDocs } = await sb.from('tax_deliveries')
+        .select('*')
+        .eq('client_id', clientId)
+        .eq('status', 'published')
+        .order('tax_year', { ascending: false })
+        .order('created_at', { ascending: false });
+
+      if (pubDocs && pubDocs.length) {
+        const docRows = pubDocs.map(d => {
+          const typeBadge =
+            d.doc_type === 'k1_packet'  ? '<span class="badge badge-blue" style="font-size:10px">K-1</span>'        :
+            d.doc_type === 'state_copy' ? '<span class="badge badge-grey" style="font-size:10px">State</span>'      :
+                                          '<span class="badge badge-green" style="font-size:10px">Client Copy</span>';
+          const pubDate = d.published_at
+            ? new Date(d.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+            : '';
+          return `
+            <div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
+              <span style="font-size:22px">📄</span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:13px">${esc(d.label)}</div>
+                <div style="font-size:11px;color:var(--muted);margin-top:2px">
+                  Tax Year ${d.tax_year} · ${typeBadge}
+                  ${d.recipient_label ? ' · ' + esc(d.recipient_label) : ''}
+                  ${pubDate ? ' · Available ' + pubDate : ''}
+                </div>
+              </div>
+              <button class="btn btn-primary" style="font-size:11px;padding:5px 12px;white-space:nowrap"
+                onclick="showToast('In production, this would open a signed download URL for the PDF.', 'info')">
+                ⬇ Download
+              </button>
+            </div>`;
+        }).join('');
+        deliveriesHtml = `
+          <div class="card" style="margin-top:20px">
+            <div style="font-weight:700;font-size:15px;margin-bottom:4px">📬 Documents from Your Preparer</div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Your signed copies and K-1 packets — ready to download.</div>
+            ${docRows}
+          </div>`;
+      }
+    }
+
     main.innerHTML = `
       ${returnsHtml}
+      ${deliveriesHtml}
       <div class="card" style="margin-top:20px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
           <div>
@@ -6645,6 +6692,22 @@ async function renderTax(container) {
               </table>
             </div>
           </div>` : noPackages}
+
+          <!-- Filing & Delivery section (staff only) -->
+          <div style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none"
+              onclick="toggleFilingSection('filing-${r.id}')">
+              <div style="font-weight:600;font-size:13px;color:var(--navy)">
+                📬 Filing &amp; Delivery
+              </div>
+              <span id="filing-toggle-${r.id}" style="font-size:12px;color:var(--muted)">▼ Show</span>
+            </div>
+            <div id="filing-${r.id}" style="display:none;margin-top:12px">
+              <div id="filing-content-${r.id}">
+                <div style="color:var(--muted);font-size:13px;padding:8px 0">Loading…</div>
+              </div>
+            </div>
+          </div>
         </div>`;
     } else {
       // Non-1065 returns: plain row in a shared table
@@ -7068,6 +7131,483 @@ async function taxDownloadPackage(pkgId) {
 // ── TAX PACKAGE: GENERATE NEW VERSION (placeholder for future automation) ──
 async function taxGeneratePackage(taxReturnId, taxYear) {
   showToast('Package generation runs server-side — coming in next release.', 'info');
+}
+
+// ── FILING & DELIVERY ─────────────────────────────────────────────────────
+
+function toggleFilingSection(sectionId) {
+  const el = document.getElementById(sectionId);
+  const toggle = document.getElementById('filing-toggle-' + sectionId.replace('filing-', ''));
+  if (!el) return;
+  const isHidden = el.style.display === 'none';
+  el.style.display = isHidden ? 'block' : 'none';
+  if (toggle) toggle.textContent = isHidden ? '▲ Hide' : '▼ Show';
+  if (isHidden) {
+    // Load content on first open
+    const contentEl = el.querySelector('[id^="filing-content-"]');
+    if (contentEl && contentEl.dataset.loaded !== '1') {
+      const returnId = sectionId.replace('filing-', '');
+      renderFilingDelivery(returnId, STATE.selectedClientId, contentEl);
+    }
+  }
+}
+
+async function renderFilingDelivery(taxReturnId, clientId, container) {
+  container.dataset.loaded = '1';
+  container.innerHTML = '<div style="color:var(--muted);font-size:13px">Loading…</div>';
+
+  const [fsRes, dlRes] = await Promise.all([
+    sb.from('filing_statuses')
+      .select('*')
+      .eq('tax_return_id', taxReturnId)
+      .order('jurisdiction'),
+    sb.from('tax_deliveries')
+      .select('*')
+      .eq('tax_return_id', taxReturnId)
+      .order('created_at', { ascending: false })
+  ]);
+
+  if (fsRes.error || dlRes.error) {
+    container.innerHTML = `<div class="alert alert-red">${esc((fsRes.error || dlRes.error).message)}</div>`;
+    return;
+  }
+
+  const statuses = fsRes.data || [];
+  const deliveries = dlRes.data || [];
+
+  // ── Filing status badges
+  const statusBadge = s =>
+    s === 'accepted'    ? '<span class="badge badge-green">Accepted</span>'  :
+    s === 'transmitted' ? '<span class="badge badge-blue">Transmitted</span>' :
+    s === 'rejected'    ? '<span class="badge badge-red">Rejected</span>'     :
+                          '<span class="badge badge-grey">Not Filed</span>';
+
+  const filingRows = statuses.map(fs => {
+    const ackInfo = fs.ack_date
+      ? `<span style="font-size:11px;color:var(--muted)">${fs.ack_date}${fs.ack_reference ? ' · ' + esc(fs.ack_reference) : ''}</span>`
+      : '';
+    const rejInfo = fs.status === 'rejected' && fs.rejection_reason
+      ? `<div style="font-size:11px;color:var(--red);margin-top:3px">⚠ ${esc(fs.rejection_reason)}</div>` : '';
+    return `
+      <tr>
+        <td style="font-weight:600">${esc(fs.jurisdiction === 'federal' ? '🇺🇸 Federal' : '🏛 ' + fs.jurisdiction.toUpperCase())}</td>
+        <td>${statusBadge(fs.status)}</td>
+        <td>${fs.transmitted_at ? fmtDate(fs.transmitted_at) : '—'}</td>
+        <td>${ackInfo}${rejInfo}</td>
+        <td style="text-align:right">
+          <button class="btn" style="font-size:11px;padding:3px 9px"
+            onclick="openFilingStatusModal('${taxReturnId}','${clientId}','${esc(fs.jurisdiction)}','${esc(fs.status)}','${esc(fs.ack_date||'')}','${esc(fs.ack_reference||'')}','${esc(fs.rejection_reason||'')}')">
+            ✏ Edit
+          </button>
+        </td>
+      </tr>`;
+  }).join('');
+
+  // ── Delivery rows
+  const docTypeBadge = t =>
+    t === 'k1_packet'   ? '<span class="badge badge-blue">K-1</span>'        :
+    t === 'state_copy'  ? '<span class="badge badge-grey">State Copy</span>' :
+    t === 'other'       ? '<span class="badge badge-grey">Other</span>'       :
+                          '<span class="badge badge-green">Client Copy</span>';
+
+  const dlRows = deliveries.map(d => {
+    const pubBadge = d.status === 'published'
+      ? '<span class="badge badge-green">Published</span>'
+      : d.status === 'revoked'
+        ? '<span class="badge badge-red">Revoked</span>'
+        : '<span class="badge badge-grey">Draft</span>';
+    const recipientLabel = d.recipient_label
+      ? `<span style="font-size:11px;color:var(--muted)">${esc(d.recipient_label)}</span>`
+      : '<span style="font-size:11px;color:var(--muted)">All partners</span>';
+    const publishBtn = d.status === 'draft'
+      ? `<button class="btn btn-primary" style="font-size:11px;padding:3px 9px"
+           onclick="taxPublishDelivery('${d.id}','${taxReturnId}','${clientId}')">
+           ✅ Publish
+         </button>`
+      : d.status === 'published'
+        ? `<button class="btn" style="font-size:11px;padding:3px 9px;color:var(--red)"
+             onclick="taxRevokeDelivery('${d.id}','${taxReturnId}','${clientId}')">
+             ↩ Revoke
+           </button>`
+        : '';
+    return `
+      <tr>
+        <td style="font-weight:600">${esc(d.label)}</td>
+        <td>${docTypeBadge(d.doc_type)}</td>
+        <td>${recipientLabel}</td>
+        <td>${pubBadge}</td>
+        <td style="font-size:11px;color:var(--muted)">${d.published_at ? fmtDate(d.published_at) : '—'}</td>
+        <td style="text-align:right">${publishBtn}</td>
+      </tr>`;
+  }).join('');
+
+  container.innerHTML = `
+    <!-- Filing Status Panel -->
+    <div style="margin-bottom:18px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Filing Status</div>
+        <button class="btn" style="font-size:11px;padding:3px 10px"
+          onclick="openFilingStatusModal('${taxReturnId}','${clientId}','','not_filed','','','')">
+          ➕ Add Jurisdiction
+        </button>
+      </div>
+      ${statuses.length > 0 ? `
+      <div style="overflow-x:auto">
+        <table style="width:100%;font-size:13px">
+          <thead>
+            <tr style="background:var(--surface2,rgba(0,0,0,.04))">
+              <th style="text-align:left;padding:7px 10px">Jurisdiction</th>
+              <th style="text-align:left;padding:7px 10px">Status</th>
+              <th style="text-align:left;padding:7px 10px">Transmitted</th>
+              <th style="text-align:left;padding:7px 10px">Acknowledgment</th>
+              <th style="text-align:right;padding:7px 10px"></th>
+            </tr>
+          </thead>
+          <tbody>${filingRows}</tbody>
+        </table>
+      </div>` : `<div style="color:var(--muted);font-size:13px;padding:6px 0">No filing statuses recorded yet.</div>`}
+    </div>
+
+    <!-- Client Deliveries Panel -->
+    <div style="border-top:1px solid var(--border);padding-top:14px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Client Deliveries</div>
+        <button class="btn" style="font-size:11px;padding:3px 10px"
+          onclick="openDeliveryUploadModal('${taxReturnId}','${clientId}')">
+          ⬆ Upload Document
+        </button>
+      </div>
+      ${deliveries.length > 0 ? `
+      <div style="overflow-x:auto">
+        <table style="width:100%;font-size:13px">
+          <thead>
+            <tr style="background:var(--surface2,rgba(0,0,0,.04))">
+              <th style="text-align:left;padding:7px 10px">Label</th>
+              <th style="text-align:left;padding:7px 10px">Type</th>
+              <th style="text-align:left;padding:7px 10px">Recipient</th>
+              <th style="text-align:left;padding:7px 10px">Status</th>
+              <th style="text-align:left;padding:7px 10px">Published</th>
+              <th style="text-align:right;padding:7px 10px"></th>
+            </tr>
+          </thead>
+          <tbody>${dlRows}</tbody>
+        </table>
+      </div>` : `<div style="color:var(--muted);font-size:13px;padding:6px 0">No client documents uploaded yet.</div>`}
+    </div>`;
+}
+
+// ── FILING STATUS MODAL ──────────────────────────────────────────────────
+function openFilingStatusModal(taxReturnId, clientId, jurisdiction, status, ackDate, ackRef, rejReason) {
+  closeModal('filing-status-backdrop');
+  const bd = document.createElement('div');
+  bd.id = 'filing-status-backdrop';
+  bd.className = 'modal-backdrop';
+  bd.onclick = e => { if (e.target === bd) closeModal('filing-status-backdrop'); };
+  const isEdit = !!jurisdiction;
+  bd.innerHTML = `
+    <div class="modal" role="dialog" style="max-width:480px">
+      <div class="modal-header">
+        <h3>${isEdit ? 'Edit' : 'Add'} Filing Status</h3>
+        <button class="modal-close" onclick="closeModal('filing-status-backdrop')" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Jurisdiction *</label>
+          <select id="fs-jurisdiction" ${isEdit ? 'disabled' : ''}>
+            <option value="">— Select —</option>
+            <option value="federal" ${jurisdiction === 'federal' ? 'selected' : ''}>🇺🇸 Federal (IRS)</option>
+            <option value="FL" ${jurisdiction === 'FL' ? 'selected' : ''}>🏛 Florida (FL)</option>
+            <option value="CA" ${jurisdiction === 'CA' ? 'selected' : ''}>🏛 California (CA)</option>
+            <option value="NY" ${jurisdiction === 'NY' ? 'selected' : ''}>🏛 New York (NY)</option>
+            <option value="TX" ${jurisdiction === 'TX' ? 'selected' : ''}>🏛 Texas (TX)</option>
+            <option value="GA" ${jurisdiction === 'GA' ? 'selected' : ''}>🏛 Georgia (GA)</option>
+            <option value="NC" ${jurisdiction === 'NC' ? 'selected' : ''}>🏛 North Carolina (NC)</option>
+            <option value="other" ${jurisdiction === 'other' ? 'selected' : ''}>Other</option>
+          </select>
+          ${isEdit ? `<input type="hidden" id="fs-jurisdiction-hidden" value="${esc(jurisdiction)}">` : ''}
+        </div>
+        <div class="form-group">
+          <label>Filing Status *</label>
+          <select id="fs-status" onchange="fsStatusChanged()">
+            <option value="not_filed" ${status === 'not_filed' ? 'selected' : ''}>Not Filed</option>
+            <option value="transmitted" ${status === 'transmitted' ? 'selected' : ''}>Transmitted</option>
+            <option value="accepted" ${status === 'accepted' ? 'selected' : ''}>Accepted</option>
+            <option value="rejected" ${status === 'rejected' ? 'selected' : ''}>Rejected</option>
+          </select>
+        </div>
+        <div id="fs-ack-fields" style="${status === 'accepted' || status === 'rejected' || status === 'transmitted' ? '' : 'display:none'}">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Acknowledgment Date</label>
+              <input type="date" id="fs-ack-date" value="${esc(ackDate)}">
+            </div>
+            <div class="form-group">
+              <label>ACK Reference / EF ID</label>
+              <input type="text" id="fs-ack-ref" placeholder="e.g. IRS-ACK-20260315-123" value="${esc(ackRef)}">
+            </div>
+          </div>
+        </div>
+        <div id="fs-rejection-fields" style="${status === 'rejected' ? '' : 'display:none'}">
+          <div class="form-group">
+            <label>Rejection Reason</label>
+            <textarea id="fs-rejection-reason" rows="3" placeholder="Describe the rejection error code and reason…">${esc(rejReason)}</textarea>
+          </div>
+          <div style="background:rgba(220,53,69,.08);border:1px solid rgba(220,53,69,.25);border-radius:6px;padding:10px;font-size:12px;color:var(--red)">
+            ⚠ Saving a Rejected status will automatically create a task for staff to fix and re-transmit.
+          </div>
+        </div>
+        <div class="modal-error" id="fs-error"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModal('filing-status-backdrop')">Cancel</button>
+        <button class="btn btn-primary" id="fs-save"
+          onclick="taxSaveFilingStatus('${taxReturnId}','${clientId}','${esc(jurisdiction)}')">
+          Save Status
+        </button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+}
+
+function fsStatusChanged() {
+  const s = document.getElementById('fs-status').value;
+  document.getElementById('fs-ack-fields').style.display =
+    (s === 'transmitted' || s === 'accepted' || s === 'rejected') ? '' : 'none';
+  document.getElementById('fs-rejection-fields').style.display =
+    s === 'rejected' ? '' : 'none';
+}
+
+async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) {
+  const btn = document.getElementById('fs-save');
+  const errEl = document.getElementById('fs-error');
+  errEl.textContent = '';
+
+  const hiddenJur = document.getElementById('fs-jurisdiction-hidden');
+  const jurisdiction = hiddenJur
+    ? hiddenJur.value
+    : document.getElementById('fs-jurisdiction').value;
+  const status      = document.getElementById('fs-status').value;
+  const ackDate     = document.getElementById('fs-ack-date')?.value || null;
+  const ackRef      = document.getElementById('fs-ack-ref')?.value || null;
+  const rejReason   = document.getElementById('fs-rejection-reason')?.value || null;
+
+  if (!jurisdiction) { errEl.textContent = 'Please select a jurisdiction.'; return; }
+
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+
+  // Look up current staff id
+  const { data: staffRow } = await sb.from('firm_staff')
+    .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
+  const staffId = staffRow?.id || null;
+
+  // Check if row exists already
+  const { data: existing } = await sb.from('filing_statuses')
+    .select('id').eq('tax_return_id', taxReturnId).eq('jurisdiction', jurisdiction).maybeSingle();
+
+  let taskId = null;
+  // If rejected, create a client task
+  if (status === 'rejected') {
+    const { data: taskRow } = await sb.from('client_tasks').insert({
+      client_id: clientId,
+      title: `Fix & re-transmit rejected ${jurisdiction.toUpperCase() === 'FEDERAL' ? 'Federal' : jurisdiction.toUpperCase()} filing`,
+      description: rejReason || 'Filing was rejected — review rejection reason and re-transmit.',
+      priority: 'urgent',
+      status: 'open',
+      created_by: staffId
+    }).select('id').maybeSingle();
+    taskId = taskRow?.id || null;
+  }
+
+  const payload = {
+    tax_return_id: taxReturnId,
+    client_id: clientId,
+    tax_year: null, // will be fetched from tax_returns
+    jurisdiction,
+    form: 'Form 1065',
+    status,
+    transmitted_at: (status === 'transmitted' || status === 'accepted' || status === 'rejected') && ackDate
+      ? new Date(ackDate + 'T12:00:00').toISOString() : (existing ? undefined : null),
+    ack_date: ackDate || null,
+    ack_reference: ackRef || null,
+    rejection_reason: rejReason || null,
+    reopened_task_id: taskId,
+    updated_by: staffId
+  };
+
+  // Fetch tax_year for new rows
+  if (!existing) {
+    const { data: tr } = await sb.from('tax_returns').select('tax_year').eq('id', taxReturnId).maybeSingle();
+    payload.tax_year = tr?.tax_year || new Date().getFullYear();
+    payload.created_by = staffId;
+  }
+
+  let saveErr;
+  if (existing) {
+    const { error } = await sb.from('filing_statuses').update(payload).eq('id', existing.id);
+    saveErr = error;
+  } else {
+    const { error } = await sb.from('filing_statuses').insert(payload);
+    saveErr = error;
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Save Status';
+
+  if (saveErr) { errEl.textContent = saveErr.message; return; }
+
+  closeModal('filing-status-backdrop');
+  if (status === 'rejected' && taskId) {
+    showToast('Status saved — rejection task created for staff.', 'warning');
+  } else {
+    showToast('Filing status saved.', 'success');
+  }
+
+  // Refresh the filing section
+  const contentEl = document.getElementById('filing-content-' + taxReturnId);
+  if (contentEl) {
+    contentEl.dataset.loaded = '0';
+    renderFilingDelivery(taxReturnId, clientId, contentEl);
+  }
+}
+
+// ── DELIVERY UPLOAD MODAL ────────────────────────────────────────────────
+function openDeliveryUploadModal(taxReturnId, clientId) {
+  closeModal('delivery-upload-backdrop');
+  const bd = document.createElement('div');
+  bd.id = 'delivery-upload-backdrop';
+  bd.className = 'modal-backdrop';
+  bd.onclick = e => { if (e.target === bd) closeModal('delivery-upload-backdrop'); };
+  bd.innerHTML = `
+    <div class="modal" role="dialog" style="max-width:480px">
+      <div class="modal-header">
+        <h3>Upload Client Document</h3>
+        <button class="modal-close" onclick="closeModal('delivery-upload-backdrop')" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Document Label *</label>
+          <input type="text" id="dl-label" placeholder="e.g. 2025 Form 1065 — Client Copy">
+        </div>
+        <div class="form-group">
+          <label>Document Type *</label>
+          <select id="dl-doctype" onchange="dlDocTypeChanged()">
+            <option value="client_copy">Client Copy (all partners)</option>
+            <option value="k1_packet">K-1 Packet (individual partner)</option>
+            <option value="state_copy">State Copy</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div id="dl-recipient-row" style="display:none">
+          <div class="form-group">
+            <label>Recipient Label</label>
+            <input type="text" id="dl-recipient-label" placeholder="e.g. Sofia Medina – 60% partner">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Notes <span style="color:var(--muted)">(optional)</span></label>
+          <input type="text" id="dl-notes" placeholder="e.g. Final signed copy">
+        </div>
+        <div style="background:rgba(var(--gold-rgb,218,165,32),.1);border:1px solid rgba(218,165,32,.3);border-radius:6px;padding:10px;font-size:12px;color:var(--muted)">
+          📎 In production, the PDF file would be uploaded to private storage here. For this demo, a sample delivery record is created with a placeholder path.
+        </div>
+        <div class="modal-error" id="dl-error"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModal('delivery-upload-backdrop')">Cancel</button>
+        <button class="btn btn-primary" id="dl-save"
+          onclick="taxCreateDelivery('${taxReturnId}','${clientId}')">
+          Save as Draft
+        </button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+}
+
+function dlDocTypeChanged() {
+  const t = document.getElementById('dl-doctype').value;
+  document.getElementById('dl-recipient-row').style.display =
+    t === 'k1_packet' ? '' : 'none';
+}
+
+async function taxCreateDelivery(taxReturnId, clientId) {
+  const btn = document.getElementById('dl-save');
+  const errEl = document.getElementById('dl-error');
+  errEl.textContent = '';
+
+  const label         = document.getElementById('dl-label').value.trim();
+  const docType       = document.getElementById('dl-doctype').value;
+  const recipientLabel = document.getElementById('dl-recipient-label')?.value.trim() || null;
+  const notes         = document.getElementById('dl-notes').value.trim() || null;
+
+  if (!label) { errEl.textContent = 'Label is required.'; return; }
+
+  btn.disabled = true; btn.textContent = 'Saving…';
+
+  const { data: staffRow } = await sb.from('firm_staff')
+    .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
+  const staffId = staffRow?.id || null;
+
+  const { data: tr } = await sb.from('tax_returns')
+    .select('tax_year').eq('id', taxReturnId).maybeSingle();
+
+  const { error } = await sb.from('tax_deliveries').insert({
+    tax_return_id: taxReturnId,
+    client_id: clientId,
+    tax_year: tr?.tax_year || new Date().getFullYear(),
+    form: 'Form 1065',
+    doc_type: docType,
+    label,
+    storage_path: `demo/${clientId}/${taxReturnId}/${Date.now()}-demo.pdf`,
+    file_name: `${label.replace(/\s+/g,'-')}-demo.pdf`,
+    file_size_bytes: 0,
+    status: 'draft',
+    recipient_label: recipientLabel || null,
+    notes,
+    created_by: staffId
+  });
+
+  btn.disabled = false; btn.textContent = 'Save as Draft';
+
+  if (error) { errEl.textContent = error.message; return; }
+
+  closeModal('delivery-upload-backdrop');
+  showToast('Document saved as draft.', 'success');
+
+  const contentEl = document.getElementById('filing-content-' + taxReturnId);
+  if (contentEl) { contentEl.dataset.loaded = '0'; renderFilingDelivery(taxReturnId, clientId, contentEl); }
+}
+
+async function taxPublishDelivery(deliveryId, taxReturnId, clientId) {
+  if (!confirm('Publish this document? The client will be able to see it immediately.')) return;
+
+  const { data: staffRow } = await sb.from('firm_staff')
+    .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
+  const staffId = staffRow?.id || null;
+
+  const { error } = await sb.from('tax_deliveries').update({
+    status: 'published',
+    published_at: new Date().toISOString(),
+    published_by: staffId
+  }).eq('id', deliveryId);
+
+  if (error) { showToast(error.message, 'error'); return; }
+  showToast('Document published — client can now see it.', 'success');
+
+  const contentEl = document.getElementById('filing-content-' + taxReturnId);
+  if (contentEl) { contentEl.dataset.loaded = '0'; renderFilingDelivery(taxReturnId, clientId, contentEl); }
+}
+
+async function taxRevokeDelivery(deliveryId, taxReturnId, clientId) {
+  if (!confirm('Revoke this document? The client will no longer be able to see it.')) return;
+
+  const { error } = await sb.from('tax_deliveries').update({ status: 'revoked' }).eq('id', deliveryId);
+
+  if (error) { showToast(error.message, 'error'); return; }
+  showToast('Document revoked.', 'info');
+
+  const contentEl = document.getElementById('filing-content-' + taxReturnId);
+  if (contentEl) { contentEl.dataset.loaded = '0'; renderFilingDelivery(taxReturnId, clientId, contentEl); }
 }
 
 // ── STAFF & ACCESS (admin only) ───────────────────────────
