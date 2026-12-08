@@ -6,6 +6,7 @@
 <title>LedgerFlow — Manrique & Associates</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=DM+Serif+Display&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 /* ── Design tokens ───────────────────────────────────────────── */
 :root {
@@ -6863,74 +6864,205 @@ async function taxReviewPackage(pkgId) {
   document.body.appendChild(bd);
 }
 
-// ── TAX PACKAGE: DOWNLOAD (exports structured JSON workpaper file) ──────────
+// ── TAX PACKAGE: DOWNLOAD (exports Excel workpaper .xlsx) ───────────────────
 async function taxDownloadPackage(pkgId) {
+  if (typeof XLSX === 'undefined') {
+    showToast('Excel library not loaded yet — please try again in a moment.', 'error');
+    return;
+  }
   const { data: pkg, error } = await sb.from('tax_packages').select('*').eq('id', pkgId).single();
   if (error || !pkg) { showToast('Could not load package', 'error'); return; }
 
-  // Fetch client info for the cover sheet
-  const { data: client } = await sb.from('clients').select('*').eq('id', pkg.client_id).single();
+  const { data: client } = await sb.from('clients').select('full_name,ein').eq('id', pkg.client_id).single();
 
-  const s = pkg.summary || {};
-  const meta = s.meta || {};
-  const pl = s.pl || {};
-  const bs = s.bs || {};
+  const s      = pkg.summary || {};
+  const meta   = s.meta      || {};
+  const tb     = s.tb        || [];
+  const pl     = s.pl        || {};
+  const bs     = s.bs        || {};
   const partners = s.partners || [];
-  const tb = s.tb || [];
 
-  // Build the workpaper export object (TaxSlayer Pro Desktop Premium preparer format)
-  const workpaper = {
-    _format: 'ledgerflow.tax-workpaper.v1',
-    _exported_at: new Date().toISOString(),
-    _exported_from: 'LedgerFlow — Manrique & Associates LLC',
-    cover: {
-      package_code: pkg.package_code,
-      version: pkg.version,
-      status: pkg.status,
-      form: pkg.form_type,
-      tax_year: pkg.tax_year,
-      reporting_period: `January 1, ${pkg.tax_year} – December 31, ${pkg.tax_year}`,
-      entity_name: meta.entity_name || client?.full_name || '',
-      ein: meta.ein || client?.ein || '',
-      entity_type: 'Partnership',
-      preparer_firm: 'Manrique & Associates LLC',
-      target_software: 'TaxSlayer Pro Desktop Premium',
-      generated_at: pkg.generated_at,
-      notes: pkg.notes || '',
-      amendment_note: meta.amendment_note || null
-    },
-    trial_balance: {
-      total_debits: meta.tb_total_dr,
-      total_credits: meta.tb_total_cr,
-      balanced: Math.abs((meta.tb_total_dr || 0) - (meta.tb_total_cr || 0)) < 0.01,
-      lines: tb
-    },
-    profit_and_loss: {
-      period: `Jan 1 – Dec 31, ${pkg.tax_year}`,
-      ...pl
-    },
-    balance_sheet: {
-      as_of: `December 31, ${pkg.tax_year}`,
-      ...bs
-    },
-    partner_schedule: {
-      description: 'Schedule K-1 Support — Partner Activity Worksheet',
-      partners: partners
-    }
-  };
+  const entityName = meta.entity_name || client?.full_name || '';
+  const ein        = meta.ein || client?.ein || '';
+  const period     = meta.period || `January 1, ${pkg.tax_year} – December 31, ${pkg.tax_year}`;
 
-  // Serialize to JSON and trigger download
-  const json = JSON.stringify(workpaper, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${pkg.package_code}-v${pkg.version}-workpaper.json`;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 500);
+  const wb = XLSX.utils.book_new();
 
-  showToast(`Downloaded ${pkg.package_code} v${pkg.version}`, 'success');
+  // ── helpers ──────────────────────────────────────────────────────────────
+  function aoa(ws, rows, startRow = 0) {
+    rows.forEach((row, ri) => {
+      row.forEach((val, ci) => {
+        const cell = { v: val };
+        if (typeof val === 'number') { cell.t = 'n'; cell.z = '#,##0.00'; }
+        else if (typeof val === 'string') cell.t = 's';
+        else cell.t = 's';
+        const addr = XLSX.utils.encode_cell({ r: startRow + ri, c: ci });
+        ws[addr] = cell;
+      });
+    });
+  }
+  function setRange(ws, maxR, maxC) {
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } });
+  }
+  function colWidths(widths) {
+    return widths.map(w => ({ wch: w }));
+  }
+
+  // ── 1. Cover Sheet ───────────────────────────────────────────────────────
+  const coverWS = XLSX.utils.aoa_to_sheet([]);
+  const coverRows = [
+    ['PREPARER WORKPAPERS — Manrique & Associates LLC', ''],
+    ['Confidential — Not a Filed Return', ''],
+    ['', ''],
+    ['Field', 'Value'],
+    ['Entity Name',      entityName],
+    ['EIN',              ein],
+    ['Form',             pkg.form_type],
+    ['Tax Year',         String(pkg.tax_year)],
+    ['Reporting Period', period],
+    ['Package Code',     pkg.package_code],
+    ['Version',          `v${pkg.version}`],
+    ['Status',           (pkg.status || '').toUpperCase()],
+    ['Generated',        (pkg.generated_at || '').slice(0, 10)],
+    ['Preparer Firm',    'Manrique & Associates LLC'],
+    ['Target Software',  'TaxSlayer Pro Desktop Premium'],
+    ['', ''],
+  ];
+  if (meta.amendment_note) {
+    coverRows.push(['AMENDMENT NOTE', meta.amendment_note]);
+    coverRows.push(['', '']);
+  }
+  coverRows.push(['Disclaimer',
+    'These are preparer workpapers only. LedgerFlow totals tie to posted journal entries as of the generation date.']);
+  XLSX.utils.sheet_add_aoa(coverWS, coverRows, { origin: 'A1' });
+  coverWS['!cols'] = colWidths([28, 50]);
+  setRange(coverWS, coverRows.length, 1);
+  XLSX.utils.book_append_sheet(wb, coverWS, 'Cover Sheet');
+
+  // ── 2. Trial Balance ─────────────────────────────────────────────────────
+  const tbWS = XLSX.utils.aoa_to_sheet([]);
+  const tbHeader = [
+    [`TRIAL BALANCE — ${entityName} — ${pkg.tax_year}`],
+    [`Period: ${period}`],
+    [],
+    ['Code', 'Account', 'Debit ($)', 'Credit ($)'],
+  ];
+  XLSX.utils.sheet_add_aoa(tbWS, tbHeader, { origin: 'A1' });
+  const tbData = tb.map(r => [
+    r.code, r.name,
+    r.dr || null,
+    r.cr || null,
+  ]);
+  XLSX.utils.sheet_add_aoa(tbWS, tbData, { origin: 'A5' });
+  const tbTotalRow = 5 + tb.length;
+  XLSX.utils.sheet_add_aoa(tbWS, [
+    ['', 'TOTALS',
+      tb.reduce((s, r) => s + (r.dr || 0), 0),
+      tb.reduce((s, r) => s + (r.cr || 0), 0)],
+    [],
+    ['', 'Balanced?',
+      Math.abs((meta.tb_total_dr || 0) - (meta.tb_total_cr || 0)) < 0.01
+        ? '✓  YES' : '✗  OUT OF BALANCE', ''],
+  ], { origin: `A${tbTotalRow}` });
+  tbWS['!cols'] = colWidths([8, 36, 16, 16]);
+  setRange(tbWS, tbTotalRow + 2, 3);
+  XLSX.utils.book_append_sheet(wb, tbWS, 'Trial Balance');
+
+  // ── 3. Profit & Loss ─────────────────────────────────────────────────────
+  const plWS = XLSX.utils.aoa_to_sheet([]);
+  const plRows = [
+    [`PROFIT & LOSS — ${entityName}`],
+    [`Year Ended December 31, ${pkg.tax_year}`],
+    [],
+    ['INCOME', ''],
+  ];
+  const inc = pl.income || {};
+  Object.entries(inc).forEach(([k, v]) =>
+    plRows.push([k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), v]));
+  plRows.push(['Total Revenue', pl.total_revenue || 0]);
+  plRows.push([]);
+  plRows.push(['OPERATING EXPENSES', '']);
+  const exp = pl.expenses || {};
+  Object.entries(exp).forEach(([k, v]) =>
+    plRows.push([k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), v]));
+  plRows.push(['Total Expenses', pl.total_expenses || 0]);
+  plRows.push([]);
+  plRows.push(['NET INCOME / (LOSS)', pl.net_income || 0]);
+  XLSX.utils.sheet_add_aoa(plWS, plRows, { origin: 'A1' });
+  plWS['!cols'] = colWidths([34, 18]);
+  setRange(plWS, plRows.length, 1);
+  XLSX.utils.book_append_sheet(wb, plWS, 'Profit & Loss');
+
+  // ── 4. Balance Sheet ─────────────────────────────────────────────────────
+  const bsWS = XLSX.utils.aoa_to_sheet([]);
+  const bsRows = [
+    [`BALANCE SHEET — ${entityName}`],
+    [`As of December 31, ${pkg.tax_year}`],
+    [],
+    ['ASSETS', ''],
+  ];
+  Object.entries(bs.assets || {}).forEach(([k, v]) =>
+    bsRows.push([k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), v]));
+  bsRows.push(['Total Assets', bs.total_assets || 0]);
+  bsRows.push([]);
+  bsRows.push(['LIABILITIES', '']);
+  Object.entries(bs.liabilities || {}).forEach(([k, v]) =>
+    bsRows.push([k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), v]));
+  const totalLiab = Object.values(bs.liabilities || {}).reduce((s, v) => s + v, 0);
+  bsRows.push(['Total Liabilities', totalLiab]);
+  bsRows.push([]);
+  bsRows.push(["PARTNERS' EQUITY", '']);
+  Object.entries(bs.equity || {}).forEach(([k, v]) =>
+    bsRows.push([k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), v]));
+  const totalEq = Object.values(bs.equity || {}).reduce((s, v) => s + v, 0);
+  bsRows.push(['Total Equity', totalEq]);
+  bsRows.push([]);
+  bsRows.push(['TOTAL LIABILITIES & EQUITY', bs.total_liabilities_equity || 0]);
+  bsRows.push([]);
+  bsRows.push(['Balance Check (Assets = L+E)?',
+    Math.abs((bs.total_assets || 0) - (bs.total_liabilities_equity || 0)) < 0.01
+      ? '✓  BALANCED' : '✗  OUT OF BALANCE']);
+  XLSX.utils.sheet_add_aoa(bsWS, bsRows, { origin: 'A1' });
+  bsWS['!cols'] = colWidths([34, 18]);
+  setRange(bsWS, bsRows.length, 1);
+  XLSX.utils.book_append_sheet(wb, bsWS, 'Balance Sheet');
+
+  // ── 5. Partner Schedule ──────────────────────────────────────────────────
+  const psWS = XLSX.utils.aoa_to_sheet([]);
+  const psRows = [
+    [`PARTNER ACTIVITY WORKSHEET (K-1 Support) — ${entityName}`],
+    [`Tax Year ${pkg.tax_year}  |  EIN: ${ein}  |  Form 1065`],
+    [],
+    ['Partner Name', 'Role', 'Ownership %', 'Opening Capital ($)',
+     'Income Allocated ($)', 'Distributions ($)', 'Closing Capital ($)'],
+    ...partners.map(p => [
+      p.name, p.role,
+      `${p.ownership_pct}%`,
+      p.opening_capital,
+      p.income_allocated,
+      p.distributions,
+      p.closing_capital,
+    ]),
+    ['TOTALS', '',
+      `${partners.reduce((s, p) => s + p.ownership_pct, 0)}%`,
+      partners.reduce((s, p) => s + p.opening_capital, 0),
+      partners.reduce((s, p) => s + p.income_allocated, 0),
+      partners.reduce((s, p) => s + p.distributions, 0),
+      partners.reduce((s, p) => s + p.closing_capital, 0),
+    ],
+    [],
+    [`Net income for allocation: $${(pl.net_income || 0).toLocaleString('en-US', {minimumFractionDigits:2})}  |  ${pkg.package_code} v${pkg.version}`],
+  ];
+  if (meta.amendment_note) psRows.push([`Amendment: ${meta.amendment_note}`]);
+  XLSX.utils.sheet_add_aoa(psWS, psRows, { origin: 'A1' });
+  psWS['!cols'] = colWidths([24, 18, 12, 18, 18, 18, 18]);
+  setRange(psWS, psRows.length, 6);
+  XLSX.utils.book_append_sheet(wb, psWS, 'Partner Schedule');
+
+  // ── Write & download ─────────────────────────────────────────────────────
+  const fname = `${pkg.package_code}-v${pkg.version}-workpaper.xlsx`;
+  XLSX.writeFile(wb, fname);
+  showToast(`Downloaded ${fname}`, 'success');
 }
 
 // ── TAX PACKAGE: GENERATE NEW VERSION (placeholder for future automation) ──
