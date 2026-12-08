@@ -1357,9 +1357,6 @@ function renderScreen(screen) {
     case 'messages':
       STATE.isStaff ? renderAdminMessages(container) : renderClientMessages(container);
       break;
-    case 'doc-queue':
-      renderDocQueue(container);
-      break;
     case 'cp-home':
       renderClientPortalHome(container);
       break;
@@ -6940,9 +6937,9 @@ async function renderDocQueue(container) {
       reviewed_by: user?.id
     }).eq('id', docId);
     if (error) { alert('Error: ' + error.message); if (btn) { btn.disabled = false; btn.textContent = 'Mark reviewed'; } return; }
-    // Reload queue and refresh badge count
+    // Reload queue and refresh badge count on the dashboard card
     await loadDocQueue();
-    updateBadges();
+    refreshUnreviewedCard();
   };
 
   window.dqGoToClient = function(clientId) {
