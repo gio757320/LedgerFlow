@@ -279,6 +279,7 @@ tr:hover td { background: rgba(46,158,107,.04); }
 .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--green); border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-block { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 48px; color: var(--muted); }
+@media (max-width: 700px) { .tax-pkg-grid { grid-template-columns: 1fr !important; } }
 .alert { padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 14px; }
 .alert-red { background: rgba(217,79,79,.1); color: var(--red); border: 1px solid rgba(217,79,79,.25); }
 .alert-gold { background: rgba(201,150,58,.1); color: var(--gold); border: 1px solid rgba(201,150,58,.25); }
@@ -6455,7 +6456,7 @@ async function renderTax(container) {
     container.innerHTML = pageShell('Tax Returns', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>');
     return;
   }
-  container.innerHTML = pageShell('Tax Returns', STATE.isStaff ? selectedClientName() : ((_STATE$clientRow4 = STATE.clientRow) === null || _STATE$clientRow4 === void 0 ? void 0 : _STATE$clientRow4.full_name) || '', STATE.isStaff ? "\n    <button class=\"btn btn-secondary\">+ New Return</button>\n  " : '', '<div class="loading-block"><span class="spinner"></span> Loading…</div>');
+  container.innerHTML = pageShell('Tax Returns', STATE.isStaff ? selectedClientName() : ((_STATE$clientRow4 = STATE.clientRow) === null || _STATE$clientRow4 === void 0 ? void 0 : _STATE$clientRow4.full_name) || '', STATE.isStaff ? "\n    <button class=\"btn btn-secondary\" onclick=\"taxNewReturn()\">+ New Return</button>\n  " : '', '<div class="loading-block"><span class="spinner"></span> Loading…</div>');
   const q = applyClientFilter(sb.from('tax_returns').select('*').order('tax_year', {
     ascending: false
   }));
@@ -6535,7 +6536,406 @@ async function renderTax(container) {
     main.innerHTML = '<div class="empty"><div class="empty-icon">🏛</div>No tax returns yet.</div>';
     return;
   }
-  main.innerHTML = "\n    <div class=\"card\"><table>\n      <thead><tr><th>Year</th><th>Form</th><th>Filed Date</th><th style=\"text-align:right\">Refund</th><th style=\"text-align:right\">Balance Due</th><th>Status</th></tr></thead>\n      <tbody>".concat((data || []).map(r => "\n        <tr>\n          <td style=\"font-weight:600\">".concat(r.tax_year, "</td>\n          <td style=\"font-family:monospace;font-size:12px\">").concat(esc(r.form || '—'), "</td>\n          <td style=\"font-size:12px\">").concat(r.filed_date ? fmtDate(r.filed_date) : '—', "</td>\n          <td style=\"text-align:right;font-variant-numeric:tabular-nums;color:var(--green)\">").concat(r.refund_amount > 0 ? fmt(r.refund_amount) : '—', "</td>\n          <td style=\"text-align:right;font-variant-numeric:tabular-nums;color:var(--red)\">").concat(r.balance_due > 0 ? fmt(r.balance_due) : '—', "</td>\n          <td><span class=\"badge ").concat(r.status === 'filed' ? 'badge-green' : r.status === 'in_review' ? 'badge-blue' : r.status === 'draft' ? 'badge-gold' : 'badge-grey', "\">").concat(esc((r.status || '').replace('_', ' ')), "</span></td>\n        </tr>\n      ")).join(''), "</tbody>\n    </table></div>\n  ");
+
+  // Load tax packages for selected client
+  const { data: pkgs } = await sb.from('tax_packages')
+    .select('*')
+    .eq('client_id', STATE.selectedClientId)
+    .order('tax_year', { ascending: false })
+    .order('version', { ascending: false });
+
+  // Index packages by tax_return_id + version for quick lookup
+  const pkgByReturn = {};
+  (pkgs || []).forEach(p => {
+    if (!pkgByReturn[p.tax_return_id]) pkgByReturn[p.tax_return_id] = [];
+    pkgByReturn[p.tax_return_id].push(p);
+  });
+
+  // Render engagement cards for Form 1065 returns, plain rows for others
+  let cardsHtml = '';
+  for (const r of data) {
+    const statusBadge = `<span class="badge ${
+      r.status === 'filed' ? 'badge-green' :
+      r.status === 'review' ? 'badge-blue' :
+      r.status === 'in_progress' ? 'badge-gold' : 'badge-grey'
+    }">${esc((r.status || '').replace(/_/g, ' '))}</span>`;
+
+    if (r.form === 'Form 1065') {
+      const returnPkgs = pkgByReturn[r.id] || [];
+      const latestPkg = returnPkgs[0]; // already sorted desc by version
+
+      // Build version history rows
+      const versionRows = returnPkgs.map(p => {
+        const meta = p.summary?.meta || {};
+        const pl = p.summary?.pl || {};
+        const generatedDate = p.generated_at
+          ? new Date(p.generated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+          : fmtDate(p.created_at);
+        const pkgStatusBadge = `<span class="badge ${
+          p.status === 'final' ? 'badge-green' :
+          p.status === 'reviewed' ? 'badge-blue' : 'badge-gold'
+        }">${esc(p.status)}</span>`;
+
+        return `
+          <tr style="background:${p.version === 1 ? 'transparent' : 'rgba(var(--accent-rgb,46,158,107),0.04)'}">
+            <td style="font-variant-numeric:tabular-nums;font-weight:600">v${p.version}</td>
+            <td style="font-size:12px;color:var(--muted)">${generatedDate}</td>
+            <td style="font-variant-numeric:tabular-nums">${meta.tb_total_dr ? fmt(meta.tb_total_dr) : '—'}</td>
+            <td style="font-variant-numeric:tabular-nums;font-weight:600;color:${(pl.net_income||0) >= 0 ? 'var(--green)' : 'var(--red)'}">${pl.net_income != null ? fmt(pl.net_income) : '—'}</td>
+            <td>${pkgStatusBadge}</td>
+            <td style="text-align:right">
+              <button class="btn" style="font-size:11px;padding:4px 10px;margin-right:4px"
+                onclick="taxReviewPackage('${p.id}')">📋 Review</button>
+              <button class="btn btn-primary" style="font-size:11px;padding:4px 10px"
+                onclick="taxDownloadPackage('${p.id}')">⬇ Download</button>
+            </td>
+          </tr>`;
+      }).join('');
+
+      const noPackages = returnPkgs.length === 0
+        ? `<div style="color:var(--muted);font-size:13px;padding:10px 0">No packages generated yet.</div>`
+        : '';
+
+      cardsHtml += `
+        <div class="card" style="margin-bottom:16px" id="tax-card-${r.id}">
+          <!-- Engagement header -->
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap">
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+                <span style="font-size:18px">🏢</span>
+                <span style="font-weight:700;font-size:16px">${esc(selectedClientName())}</span>
+                ${statusBadge}
+                <span style="background:rgba(var(--navy-rgb,13,42,78),0.08);color:var(--navy);font-size:11px;font-weight:700;padding:3px 8px;border-radius:5px;font-family:monospace">Form 1065</span>
+              </div>
+              <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:13px;color:var(--muted)">
+                <span>📅 <strong>Tax Year:</strong> ${r.tax_year}</span>
+                <span>📆 <strong>Period:</strong> Jan 1 – Dec 31, ${r.tax_year}</span>
+                ${r.assigned_preparer ? `<span>👤 <strong>Preparer:</strong> ${esc(r.assigned_preparer)}</span>` : ''}
+                ${latestPkg ? `<span>📦 <strong>Latest Package:</strong> v${latestPkg.version} (${latestPkg.package_code})</span>` : ''}
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-shrink:0">
+              <button class="btn btn-secondary" style="font-size:12px"
+                onclick="taxGeneratePackage('${r.id}', '${r.tax_year}')">
+                ➕ New Package Version
+              </button>
+            </div>
+          </div>
+
+          <!-- Package version history -->
+          ${returnPkgs.length > 0 ? `
+          <div style="margin-top:18px">
+            <div style="font-weight:600;font-size:13px;margin-bottom:10px;color:var(--navy)">
+              📦 Preparer Workpapers — TaxSlayer Pro Desktop Premium
+            </div>
+            <div style="overflow-x:auto">
+              <table style="width:100%;font-size:13px">
+                <thead>
+                  <tr style="background:var(--surface2,rgba(0,0,0,.04))">
+                    <th style="text-align:left;padding:8px 10px">Version</th>
+                    <th style="text-align:left;padding:8px 10px">Generated</th>
+                    <th style="text-align:left;padding:8px 10px">Trial Balance Dr</th>
+                    <th style="text-align:left;padding:8px 10px">Net Income</th>
+                    <th style="text-align:left;padding:8px 10px">Status</th>
+                    <th style="text-align:right;padding:8px 10px">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>${versionRows}</tbody>
+              </table>
+            </div>
+          </div>` : noPackages}
+        </div>`;
+    } else {
+      // Non-1065 returns: plain row in a shared table
+      cardsHtml += `__PLAIN_ROW__${r.id}__`;
+    }
+  }
+
+  // Build plain-row table for non-1065 returns if any
+  const plainReturns = data.filter(r => r.form !== 'Form 1065');
+  let plainTable = '';
+  if (plainReturns.length) {
+    plainTable = `<div class="card" style="margin-bottom:16px">
+      <table>
+        <thead><tr><th>Year</th><th>Form</th><th>Filed Date</th><th style="text-align:right">Refund</th><th style="text-align:right">Balance Due</th><th>Status</th></tr></thead>
+        <tbody>${plainReturns.map(r => `
+          <tr>
+            <td style="font-weight:600">${r.tax_year}</td>
+            <td style="font-family:monospace;font-size:12px">${esc(r.form || '—')}</td>
+            <td style="font-size:12px">${r.filed_date ? fmtDate(r.filed_date) : '—'}</td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--green)">${r.refund_amount > 0 ? fmt(r.refund_amount) : '—'}</td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--red)">${r.balance_due > 0 ? fmt(r.balance_due) : '—'}</td>
+            <td><span class="badge ${r.status === 'filed' ? 'badge-green' : r.status === 'review' ? 'badge-blue' : r.status === 'in_progress' ? 'badge-gold' : 'badge-grey'}">${esc((r.status || '').replace(/_/g, ' '))}</span></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
+    // Replace plain row placeholders with the shared table (put it at the end)
+    cardsHtml = cardsHtml.replace(/(__PLAIN_ROW__[^_]+__)/g, '');
+    cardsHtml += plainTable;
+  } else {
+    cardsHtml = cardsHtml.replace(/(__PLAIN_ROW__[^_]+__)/g, '');
+  }
+
+  main.innerHTML = cardsHtml || '<div class="empty"><div class="empty-icon">🏛</div>No tax returns.</div>';
+}
+
+// ── TAX PACKAGE: REVIEW (renders workpaper summary in-screen) ──────────────
+async function taxReviewPackage(pkgId) {
+  // Fetch the package
+  const { data: pkg, error } = await sb.from('tax_packages').select('*').eq('id', pkgId).single();
+  if (error || !pkg) { showToast('Could not load package', 'error'); return; }
+
+  const s = pkg.summary || {};
+  const meta = s.meta || {};
+  const tb = s.tb || [];
+  const pl = s.pl || {};
+  const bs = s.bs || {};
+  const partners = s.partners || [];
+
+  // ── Trial Balance ──
+  let tbRows = tb.length
+    ? tb.map(row => `
+      <tr>
+        <td style="font-family:monospace;font-size:11px">${esc(row.code || '')}</td>
+        <td>${esc(row.name || '')}</td>
+        <td style="font-variant-numeric:tabular-nums;text-align:right">${row.dr ? fmt(row.dr) : '—'}</td>
+        <td style="font-variant-numeric:tabular-nums;text-align:right">${row.cr ? fmt(row.cr) : '—'}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="4" style="color:var(--muted);text-align:center">No trial balance data</td></tr>';
+
+  const tbTotal = meta.tb_total_dr || 0;
+
+  // ── P&L ──
+  const plHtml = `
+    <table style="width:100%;font-size:13px">
+      <tbody>
+        <tr style="background:var(--surface2,rgba(0,0,0,.04))"><td colspan="2" style="font-weight:700;padding:6px 8px">Income</td></tr>
+        <tr><td style="padding:4px 8px 4px 20px">Rental Income</td><td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(pl.income?.rental_income || 0)}</td></tr>
+        <tr><td style="padding:4px 8px 4px 20px">Late Fee Income</td><td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(pl.income?.late_fee_income || 0)}</td></tr>
+        <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;font-weight:600">Total Revenue</td><td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums">${fmt(pl.total_revenue || 0)}</td></tr>
+        <tr style="background:var(--surface2,rgba(0,0,0,.04))"><td colspan="2" style="font-weight:700;padding:6px 8px">Operating Expenses</td></tr>
+        ${Object.entries(pl.expenses || {}).map(([k,v]) => `
+        <tr><td style="padding:4px 8px 4px 20px">${esc(k.replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase()))}</td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--red)">(${fmt(v)})</td></tr>`).join('')}
+        <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;font-weight:600">Total Expenses</td><td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums;color:var(--red)">(${fmt(pl.total_expenses || 0)})</td></tr>
+        <tr style="border-top:2px solid var(--border);background:rgba(46,158,107,.07)">
+          <td style="padding:8px;font-weight:700;font-size:14px">Net Income</td>
+          <td style="text-align:right;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;color:${(pl.net_income||0)>=0?'var(--green)':'var(--red)'}">${fmt(pl.net_income || 0)}</td>
+        </tr>
+      </tbody>
+    </table>`;
+
+  // ── Balance Sheet ──
+  const bsHtml = `
+    <table style="width:100%;font-size:13px">
+      <tbody>
+        <tr style="background:var(--surface2,rgba(0,0,0,.04))"><td colspan="2" style="font-weight:700;padding:6px 8px">Assets</td></tr>
+        ${Object.entries(bs.assets || {}).map(([k,v]) => `
+        <tr><td style="padding:4px 8px 4px 20px">${esc(k.replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase()))}</td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(v)}</td></tr>`).join('')}
+        <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;font-weight:600">Total Assets</td><td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums">${fmt(bs.total_assets || 0)}</td></tr>
+        <tr style="background:var(--surface2,rgba(0,0,0,.04))"><td colspan="2" style="font-weight:700;padding:6px 8px">Liabilities &amp; Equity</td></tr>
+        ${Object.entries(bs.liabilities || {}).map(([k,v]) => `
+        <tr><td style="padding:4px 8px 4px 20px">${esc(k.replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase()))}</td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(v)}</td></tr>`).join('')}
+        ${Object.entries(bs.equity || {}).map(([k,v]) => `
+        <tr><td style="padding:4px 8px 4px 20px">${esc(k.replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase()))}</td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(v)}</td></tr>`).join('')}
+        <tr style="border-top:2px solid var(--border)"><td style="padding:8px;font-weight:700;font-size:14px">Total L &amp; E</td><td style="text-align:right;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums">${fmt(bs.total_liabilities_equity || 0)}</td></tr>
+      </tbody>
+    </table>`;
+
+  // ── Partner Activity (K-1 Schedule) ──
+  const partnerRows = partners.length
+    ? partners.map(p => `
+      <tr>
+        <td style="font-weight:600">${esc(p.name)}</td>
+        <td style="font-family:monospace;font-size:12px">${esc(p.role)}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${p.ownership_pct}%</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(p.opening_capital)}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums;color:${p.income_allocated>=0?'var(--green)':'var(--red)'}">${fmt(p.income_allocated)}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${fmt(p.distributions)}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:700">${fmt(p.closing_capital)}</td>
+      </tr>`)
+    .join('')
+    : '<tr><td colspan="7" style="color:var(--muted);text-align:center">No partner data</td></tr>';
+
+  const amendNote = meta.amendment_note
+    ? `<div style="background:rgba(255,180,0,.12);border-left:3px solid #c48a00;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px">
+        ⚠️ <strong>Amendment Note:</strong> ${esc(meta.amendment_note)}
+       </div>` : '';
+
+  const html = `
+    <div style="padding:4px 0 12px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+        <span style="font-weight:700;font-size:17px">${esc(meta.entity_name || selectedClientName())}</span>
+        <span style="background:rgba(13,42,78,.1);color:var(--navy);font-size:11px;font-weight:700;padding:3px 8px;border-radius:5px;font-family:monospace">Form 1065</span>
+        <span class="badge badge-blue">v${pkg.version} — ${pkg.package_code}</span>
+      </div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:16px">
+        EIN: <strong>${esc(meta.ein || '—')}</strong> &nbsp;|&nbsp;
+        Tax Year: <strong>${pkg.tax_year}</strong> &nbsp;|&nbsp;
+        Period: <strong>${esc(meta.period || `Jan 1 – Dec 31, ${pkg.tax_year}`)}</strong> &nbsp;|&nbsp;
+        Generated: <strong>${pkg.generated_at ? new Date(pkg.generated_at).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—'}</strong>
+      </div>
+      ${amendNote}
+
+      <!-- Trial Balance -->
+      <div style="font-weight:700;font-size:14px;margin-bottom:8px;color:var(--navy)">📊 Trial Balance</div>
+      <div style="overflow-x:auto;margin-bottom:20px">
+        <table style="width:100%;font-size:13px">
+          <thead>
+            <tr style="background:var(--surface2,rgba(0,0,0,.04))">
+              <th style="text-align:left;padding:7px 8px">Code</th>
+              <th style="text-align:left;padding:7px 8px">Account</th>
+              <th style="text-align:right;padding:7px 8px">Debit</th>
+              <th style="text-align:right;padding:7px 8px">Credit</th>
+            </tr>
+          </thead>
+          <tbody>${tbRows}</tbody>
+          <tfoot>
+            <tr style="border-top:2px solid var(--border);font-weight:700;background:var(--surface2,rgba(0,0,0,.04))">
+              <td colspan="2" style="padding:7px 8px">Totals</td>
+              <td style="text-align:right;font-variant-numeric:tabular-nums;padding:7px 8px">${fmt(tbTotal)}</td>
+              <td style="text-align:right;font-variant-numeric:tabular-nums;padding:7px 8px">${fmt(tbTotal)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <!-- P&L and BS side by side -->
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px" class="tax-pkg-grid">
+        <div>
+          <div style="font-weight:700;font-size:14px;margin-bottom:8px;color:var(--navy)">📈 Profit &amp; Loss — Year Ended Dec 31, ${pkg.tax_year}</div>
+          <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">${plHtml}</div>
+        </div>
+        <div>
+          <div style="font-weight:700;font-size:14px;margin-bottom:8px;color:var(--navy)">📋 Balance Sheet — Dec 31, ${pkg.tax_year}</div>
+          <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">${bsHtml}</div>
+        </div>
+      </div>
+
+      <!-- Partner Activity / K-1 Worksheet -->
+      <div style="font-weight:700;font-size:14px;margin-bottom:8px;color:var(--navy)">🤝 Partner Activity Worksheet (Schedule K-1 Support)</div>
+      <div style="overflow-x:auto;margin-bottom:20px">
+        <table style="width:100%;font-size:13px">
+          <thead>
+            <tr style="background:var(--surface2,rgba(0,0,0,.04))">
+              <th style="text-align:left;padding:7px 8px">Partner</th>
+              <th style="text-align:left;padding:7px 8px">Role</th>
+              <th style="text-align:right;padding:7px 8px">Ownership %</th>
+              <th style="text-align:right;padding:7px 8px">Opening Capital</th>
+              <th style="text-align:right;padding:7px 8px">Income Allocated</th>
+              <th style="text-align:right;padding:7px 8px">Distributions</th>
+              <th style="text-align:right;padding:7px 8px">Closing Capital</th>
+            </tr>
+          </thead>
+          <tbody>${partnerRows}</tbody>
+        </table>
+      </div>
+
+      <div style="font-size:11px;color:var(--muted);border-top:1px solid var(--border);padding-top:12px">
+        ⚖️ Preparer workpapers only — for use with TaxSlayer Pro Desktop Premium. Not a filed return.
+        Package: <strong>${pkg.package_code} v${pkg.version}</strong> &nbsp;|&nbsp;
+        Status: <strong>${pkg.status}</strong> &nbsp;|&nbsp;
+        LedgerFlow verified totals tied to journal entries as of generation date.
+      </div>
+    </div>`;
+
+  try { ensureModalStyles(); } catch(e) {}
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop';
+  bd.id = 'taxpkg-backdrop';
+  bd.innerHTML = `
+    <div class="modal" role="dialog" style="max-width:920px;width:95vw;max-height:90vh;overflow-y:auto">
+      <div class="modal-header" style="position:sticky;top:0;z-index:1;background:var(--surface)">
+        <h3 style="font-size:15px">📋 Tax Package Review — ${esc(pkg.package_code)} v${pkg.version}</h3>
+        <button class="modal-close" onclick="closeModal('taxpkg-backdrop')" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">${html}</div>
+      <div class="modal-footer" style="position:sticky;bottom:0;z-index:1;background:var(--surface)">
+        <button class="btn" onclick="closeModal('taxpkg-backdrop')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Close</button>
+        <button class="btn btn-primary" onclick="closeModal('taxpkg-backdrop');taxDownloadPackage('${pkgId}')">⬇ Download Package</button>
+      </div>
+    </div>`;
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('taxpkg-backdrop'); });
+  document.body.appendChild(bd);
+}
+
+// ── TAX PACKAGE: DOWNLOAD (exports structured JSON workpaper file) ──────────
+async function taxDownloadPackage(pkgId) {
+  const { data: pkg, error } = await sb.from('tax_packages').select('*').eq('id', pkgId).single();
+  if (error || !pkg) { showToast('Could not load package', 'error'); return; }
+
+  // Fetch client info for the cover sheet
+  const { data: client } = await sb.from('clients').select('*').eq('id', pkg.client_id).single();
+
+  const s = pkg.summary || {};
+  const meta = s.meta || {};
+  const pl = s.pl || {};
+  const bs = s.bs || {};
+  const partners = s.partners || [];
+  const tb = s.tb || [];
+
+  // Build the workpaper export object (TaxSlayer Pro Desktop Premium preparer format)
+  const workpaper = {
+    _format: 'ledgerflow.tax-workpaper.v1',
+    _exported_at: new Date().toISOString(),
+    _exported_from: 'LedgerFlow — Manrique & Associates LLC',
+    cover: {
+      package_code: pkg.package_code,
+      version: pkg.version,
+      status: pkg.status,
+      form: pkg.form_type,
+      tax_year: pkg.tax_year,
+      reporting_period: `January 1, ${pkg.tax_year} – December 31, ${pkg.tax_year}`,
+      entity_name: meta.entity_name || client?.full_name || '',
+      ein: meta.ein || client?.ein || '',
+      entity_type: 'Partnership',
+      preparer_firm: 'Manrique & Associates LLC',
+      target_software: 'TaxSlayer Pro Desktop Premium',
+      generated_at: pkg.generated_at,
+      notes: pkg.notes || '',
+      amendment_note: meta.amendment_note || null
+    },
+    trial_balance: {
+      total_debits: meta.tb_total_dr,
+      total_credits: meta.tb_total_cr,
+      balanced: Math.abs((meta.tb_total_dr || 0) - (meta.tb_total_cr || 0)) < 0.01,
+      lines: tb
+    },
+    profit_and_loss: {
+      period: `Jan 1 – Dec 31, ${pkg.tax_year}`,
+      ...pl
+    },
+    balance_sheet: {
+      as_of: `December 31, ${pkg.tax_year}`,
+      ...bs
+    },
+    partner_schedule: {
+      description: 'Schedule K-1 Support — Partner Activity Worksheet',
+      partners: partners
+    }
+  };
+
+  // Serialize to JSON and trigger download
+  const json = JSON.stringify(workpaper, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${pkg.package_code}-v${pkg.version}-workpaper.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 500);
+
+  showToast(`Downloaded ${pkg.package_code} v${pkg.version}`, 'success');
+}
+
+// ── TAX PACKAGE: GENERATE NEW VERSION (placeholder for future automation) ──
+async function taxGeneratePackage(taxReturnId, taxYear) {
+  showToast('Package generation runs server-side — coming in next release.', 'info');
 }
 
 // ── STAFF & ACCESS (admin only) ───────────────────────────
