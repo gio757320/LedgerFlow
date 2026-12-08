@@ -453,8 +453,16 @@ tr:hover td { background: rgba(46,158,107,.04); }
   <div id="topbar">
     <button id="menu-btn" aria-label="Menu">☰</button>
     <div id="topbar-logo">Ledger<span>Flow</span></div>
-    <div id="topbar-client-badge" hidden></div>
     <div id="client-portal-banner" hidden style="font-size:12px;font-weight:600;color:var(--gold);background:rgba(201,150,58,.12);border:1px solid rgba(201,150,58,.3);border-radius:6px;padding:3px 10px;letter-spacing:.03em;">CLIENT PORTAL</div>
+    <!-- Scope selector (staff only) — shown in topbar -->
+    <div id="topbar-scope-wrap" hidden style="display:flex;align-items:center;gap:8px;margin-left:12px">
+      <span style="font-size:12px;font-weight:600;color:rgba(255,255,255,.55);letter-spacing:.04em;white-space:nowrap">Scope</span>
+      <select id="topbar-client-select" style="padding:5px 28px 5px 10px;border-radius:8px;border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.1);color:#fff;font-size:13px;font-weight:500;outline:none;cursor:pointer;appearance:none;-webkit-appearance:none;background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2210%22 height=%226%22 viewBox=%220 0 10 6%22><path d=%22M0 0l5 6 5-6z%22 fill=%22rgba(255,255,255,0.6)%22/></svg>');background-repeat:no-repeat;background-position:right 8px center">
+        <option value="">All clients</option>
+      </select>
+    </div>
+    <!-- Client badge (legacy — now topbar-scope-wrap replaces visual; keep hidden for compat) -->
+    <div id="topbar-client-badge" hidden></div>
     <div id="topbar-right">
       <span id="topbar-user"></span>
       <span id="topbar-role-badge"></span>
@@ -465,8 +473,8 @@ tr:hover td { background: rgba(46,158,107,.04); }
   <div id="shell">
     <!-- Sidebar -->
     <nav id="sidenav">
-      <!-- Client selector (staff only) -->
-      <div id="client-select-wrap" hidden>
+      <!-- Client selector (staff only) — moved to topbar; keep hidden here for compat -->
+      <div id="client-select-wrap" hidden style="display:none">
         <select id="client-select">
           <option value="">— All Clients —</option>
         </select>
@@ -512,6 +520,18 @@ tr:hover td { background: rgba(46,158,107,.04); }
         </button>
         <button class="nav-item" data-screen="cp-integrations" id="nav-cp-integrations-btn" hidden>
           <span class="icon">🔗</span> Integrations
+        </button>
+      </div>
+
+      <!-- Client workspace nav — shown only when a client is scoped (staff) -->
+      <div class="nav-divider" id="nav-client-ws-divider" hidden></div>
+      <div class="nav-section" id="nav-client-ws-section" hidden>
+        <div class="nav-label" id="nav-client-ws-label" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Client</div>
+        <button class="nav-item" data-screen="client-overview" id="nav-client-overview-btn">
+          <span class="icon">🏠</span> Overview
+        </button>
+        <button class="nav-item" data-screen="client-documents" id="nav-client-docs-btn">
+          <span class="icon">📁</span> Documents
         </button>
       </div>
 
@@ -742,12 +762,19 @@ let STATE = {
     navigateTo(btn.dataset.screen);
   });
 
-  // Client selector
-  document.getElementById('client-select').addEventListener('change', e => {
+  // Client selector (sidebar legacy + topbar)
+  function onClientSelectChange(e) {
     STATE.selectedClientId = e.target.value || null;
+    // Sync both selects
+    const otherSelId = e.target.id === 'topbar-client-select' ? 'client-select' : 'topbar-client-select';
+    const other = document.getElementById(otherSelId);
+    if (other) other.value = STATE.selectedClientId || '';
+    updateClientDropdown();
     updateRouteWorthNav();
     renderScreen(STATE.currentScreen);
-  });
+  }
+  document.getElementById('client-select').addEventListener('change', onClientSelectChange);
+  document.getElementById('topbar-client-select').addEventListener('change', onClientSelectChange);
 
   // Mobile menu
   document.getElementById('menu-btn').addEventListener('click', () => {
@@ -1063,7 +1090,14 @@ function showApp() {
   document.getElementById('nav-staff-only').hidden = !STATE.isStaff;
   document.getElementById('nav-staff-btn').hidden = !STATE.isAdmin;
   document.getElementById('nav-checklist-btn').hidden = !STATE.isAdmin;
-  document.getElementById('client-select-wrap').hidden = !STATE.isStaff;
+  document.getElementById('client-select-wrap').hidden = true; // legacy sidebar select — hidden; topbar replaces it
+  // Show topbar scope selector for staff
+  const topbarScopeWrap = document.getElementById('topbar-scope-wrap');
+  if (topbarScopeWrap) topbarScopeWrap.hidden = !STATE.isStaff;
+  if (!STATE.isStaff) {
+    const cpBanner = document.getElementById('client-portal-banner');
+    if (cpBanner) cpBanner.hidden = false;
+  }
   // Client-specific nav: hide accounts/clients from client portal
   document.getElementById('nav-accounts-btn').hidden = !STATE.isStaff;
   document.getElementById('nav-invoices-btn').hidden = STATE.isStaff;
@@ -1193,6 +1227,22 @@ function updateRouteWorthNav() {
     const svcs = (clientRow && clientRow.services) || [];
     btn.style.display = svcs.includes('routeworth') ? '' : 'none';
   }
+  // Show/hide client workspace nav section when a client is scoped
+  updateClientWorkspaceNav();
+}
+
+function updateClientWorkspaceNav() {
+  const show = STATE.isStaff && !!STATE.selectedClientId;
+  const divider = document.getElementById('nav-client-ws-divider');
+  const section = document.getElementById('nav-client-ws-section');
+  const label = document.getElementById('nav-client-ws-label');
+  if (divider) divider.hidden = !show;
+  if (section) section.hidden = !show;
+  if (label && show) {
+    const clientRow = STATE.clientRows && STATE.selectedClientId
+      ? STATE.clientRows.find(r => r.id === STATE.selectedClientId) : null;
+    label.textContent = clientRow ? clientRow.full_name : 'Client';
+  }
 }
 
 // ════════════════════════════════════════════════════════════
@@ -1210,7 +1260,18 @@ function renderScreen(screen) {
       renderDashboard(container);
       break;
     case 'clients':
-      renderClients(container);
+      // If a client is scoped and we're staff, go to their overview instead of the roster
+      if (STATE.isStaff && STATE.selectedClientId) {
+        renderClientOverview(container);
+      } else {
+        renderClients(container);
+      }
+      break;
+    case 'client-overview':
+      renderClientOverview(container);
+      break;
+    case 'client-documents':
+      renderClientDocuments(container);
       break;
     case 'accounts':
       renderChartOfAccounts(container);
@@ -1525,13 +1586,18 @@ async function refreshNotificationBadges() {
 //  CLIENT SELECT
 // ════════════════════════════════════════════════════════════
 function populateClientSelect() {
-  const sel = document.getElementById('client-select');
-  sel.innerHTML = '<option value="">— All Clients —</option>';
-  STATE.clientRows.forEach(c => {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = c.is_firm ? '🏛 ' + c.full_name : c.full_name;
-    sel.appendChild(opt);
+  // Populate both the legacy sidebar select and the new topbar select
+  ['client-select', 'topbar-client-select'].forEach(selId => {
+    const sel = document.getElementById(selId);
+    if (!sel) return;
+    const isTopbar = selId === 'topbar-client-select';
+    sel.innerHTML = `<option value="">${isTopbar ? 'All clients' : '— All Clients —'}</option>`;
+    STATE.clientRows.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = c.is_firm ? '🏛 ' + c.full_name : c.full_name;
+      sel.appendChild(opt);
+    });
   });
 }
 function clientFilter() {
@@ -3191,6 +3257,226 @@ async function renderClientPortalDashboard(container) {
   });
 }
 
+// ── CLIENT OVERVIEW (staff scoped to a single client) ──────
+async function renderClientOverview(container) {
+  if (!STATE.isStaff || !STATE.selectedClientId) {
+    container.innerHTML = pageShell('Overview', '', '', '<div class="alert alert-red" style="margin:28px">No client selected.</div>');
+    return;
+  }
+  const clientRow = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
+  const clientName = clientRow ? clientRow.full_name : '—';
+
+  // Tab bar for client workspace
+  const tabHtml = `
+    <div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin:0 -28px 24px;padding:0 28px">
+      <button onclick="navigateTo('client-overview')" style="background:none;border:none;padding:10px 18px 12px;font-size:13px;font-weight:600;cursor:pointer;color:var(--accent);border-bottom:2px solid var(--accent);margin-bottom:-2px">Overview</button>
+      <button onclick="navigateTo('client-documents')" style="background:none;border:none;padding:10px 18px 12px;font-size:13px;font-weight:500;cursor:pointer;color:var(--muted)">Documents</button>
+    </div>`;
+
+  container.innerHTML = pageShell('Client Workspace', clientName,
+    `<button class="btn btn-secondary" onclick="navigateTo('clients')">← All Clients</button>`,
+    `${tabHtml}
+    <div id="cov-kpi-row" class="stat-row" style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:24px">
+      <div class="stat-card stat-blue"><div class="stat-label">Documents</div><div class="stat-val" id="cov-docs">—</div><div class="stat-sub">Uploaded</div></div>
+      <div class="stat-card stat-gold"><div class="stat-label">Pending Review</div><div class="stat-val" id="cov-pending">—</div><div class="stat-sub">Needs attention</div></div>
+      <div class="stat-card stat-green"><div class="stat-label">Tax Returns</div><div class="stat-val" id="cov-tax">—</div><div class="stat-sub">On file</div></div>
+      <div class="stat-card stat-red"><div class="stat-label">Open Tasks</div><div class="stat-val" id="cov-tasks">—</div><div class="stat-sub">Incomplete</div></div>
+    </div>
+    <div class="two-col" style="align-items:flex-start">
+      <div>
+        <div class="card">
+          <div class="card-h">Onboarding Checklist</div>
+          <div class="card-body" id="cov-checklist"><span class="spinner"></span> Loading…</div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-h">Services</div>
+          <div class="card-body" id="cov-services">—</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h">Quick Shortcuts</div>
+        <div class="card-body">
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <button class="btn btn-secondary" style="justify-content:flex-start" onclick="navigateTo('client-documents')">📁 View Documents</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start" onclick="navigateTo('expenses')">🧾 Expenses</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start" onclick="navigateTo('income')">💰 Income</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start" onclick="navigateTo('tax')">🏛 Tax Returns</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start" onclick="navigateTo('payroll')">💼 Payroll</button>
+            <button class="btn btn-secondary" style="justify-content:flex-start" onclick="navigateTo('messages')">💬 Messages</button>
+          </div>
+        </div>
+      </div>
+    </div>`
+  );
+
+  const cid = STATE.selectedClientId;
+
+  // Load counts in parallel
+  const [docsRes, taxRes, tasksRes, checklistRes] = await Promise.all([
+    sb.from('client_documents').select('id, reviewed', { count: 'exact' }).eq('client_id', cid),
+    sb.from('tax_returns').select('id', { count: 'exact' }).eq('client_id', cid),
+    sb.from('client_tasks').select('id', { count: 'exact' }).eq('client_id', cid).eq('completed', false),
+    sb.from('client_checklist').select('*').eq('client_id', cid).order('sort_order')
+  ]);
+
+  const docs = docsRes.data || [];
+  const pending = docs.filter(d => !d.reviewed).length;
+  const el = id => document.getElementById(id);
+  if (el('cov-docs')) el('cov-docs').textContent = docs.length;
+  if (el('cov-pending')) el('cov-pending').textContent = pending;
+  if (el('cov-tax')) el('cov-tax').textContent = taxRes.count ?? (taxRes.data || []).length;
+  if (el('cov-tasks')) el('cov-tasks').textContent = tasksRes.count ?? (tasksRes.data || []).length;
+
+  // Services badges
+  const svcs = (clientRow && clientRow.services) || [];
+  const svcLabels = { bookkeeping:'Bookkeeping', tax:'Tax Returns', payroll:'Payroll', routeworth:'RouteWorth', 'business-formation':'Business Formation' };
+  if (el('cov-services')) {
+    el('cov-services').innerHTML = svcs.length
+      ? svcs.map(s => `<span style="display:inline-block;background:var(--accent-pale,rgba(79,134,247,.12));color:var(--accent);border-radius:12px;padding:3px 10px;font-size:12px;font-weight:600;margin:3px 4px 3px 0">${esc(svcLabels[s] || s)}</span>`).join('')
+      : '<span style="color:var(--muted);font-size:13px">No services assigned</span>';
+  }
+
+  // Checklist
+  const cl = checklistRes.data || [];
+  if (el('cov-checklist')) {
+    if (!cl.length) {
+      el('cov-checklist').innerHTML = '<div style="color:var(--muted);font-size:13px">No checklist items yet.</div>';
+    } else {
+      const done = cl.filter(i => i.completed).length;
+      el('cov-checklist').innerHTML = `
+        <div style="margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px">
+            <span>${done} of ${cl.length} complete</span>
+            <span>${Math.round(done/cl.length*100)}%</span>
+          </div>
+          <div style="background:var(--border);border-radius:4px;height:6px"><div style="background:var(--green);border-radius:4px;height:6px;width:${Math.round(done/cl.length*100)}%"></div></div>
+        </div>
+        ${cl.map(i => `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
+          <span style="font-size:16px">${i.completed ? '✅' : '⬜'}</span>
+          <span style="font-size:13px;${i.completed ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(i.title)}</span>
+        </div>`).join('')}`;
+    }
+  }
+}
+
+// ── CLIENT DOCUMENTS (staff scoped to a single client) ─────
+async function renderClientDocuments(container) {
+  if (!STATE.isStaff || !STATE.selectedClientId) {
+    container.innerHTML = pageShell('Documents', '', '', '<div class="alert alert-red" style="margin:28px">No client selected.</div>');
+    return;
+  }
+  const clientRow = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
+  const clientName = clientRow ? clientRow.full_name : '—';
+  const cid = STATE.selectedClientId;
+
+  const tabHtml = `
+    <div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin:0 -28px 24px;padding:0 28px">
+      <button onclick="navigateTo('client-overview')" style="background:none;border:none;padding:10px 18px 12px;font-size:13px;font-weight:500;cursor:pointer;color:var(--muted)">Overview</button>
+      <button onclick="navigateTo('client-documents')" style="background:none;border:none;padding:10px 18px 12px;font-size:13px;font-weight:600;cursor:pointer;color:var(--accent);border-bottom:2px solid var(--accent);margin-bottom:-2px">Documents</button>
+    </div>`;
+
+  container.innerHTML = pageShell('Documents', clientName,
+    `<button class="btn btn-secondary" onclick="navigateTo('clients')">← All Clients</button>`,
+    `${tabHtml}<div id="cdoc-main"><div class="loading-block"><span class="spinner"></span> Loading documents…</div></div>`
+  );
+
+  // Load documents + active tax year in parallel
+  const [docsRes, taxRes] = await Promise.all([
+    sb.from('client_documents').select('*').eq('client_id', cid).order('uploaded_at', { ascending: false }),
+    sb.from('tax_returns').select('id,tax_year,status').eq('client_id', cid)
+      .in('status', ['in_progress','not_started']).order('tax_year', { ascending: false }).limit(1)
+  ]);
+
+  const main = document.getElementById('cdoc-main');
+  if (!main) return;
+
+  if (docsRes.error) {
+    main.innerHTML = `<div class="alert alert-red">${esc(docsRes.error.message)}</div>`;
+    return;
+  }
+
+  const docs = docsRes.data || [];
+  const activeTaxYear = taxRes.data && taxRes.data[0] ? taxRes.data[0].tax_year : null;
+
+  // Register global helpers (scoped so refresh works)
+  window._cdocRefresh = () => renderClientDocuments(container);
+
+  window.viewAdminDoc = async function(path, name) {
+    const { data, error } = await sb.storage.from('client-documents').createSignedUrl(path, 300);
+    if (error) { alert('Could not open file: ' + error.message); return; }
+    window.open(data.signedUrl, '_blank');
+  };
+
+  window.markDocReviewed = async function(docId) {
+    const { data: { user } } = await sb.auth.getUser();
+    const { error } = await sb.from('client_documents').update({
+      reviewed: true,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: user?.id
+    }).eq('id', docId);
+    if (error) { alert('Error: ' + error.message); return; }
+    window._cdocRefresh();
+  };
+
+  if (!docs.length) {
+    main.innerHTML = '<div class="empty"><div class="empty-icon">📁</div><div>No documents uploaded yet.</div><div style="font-size:13px;color:var(--muted);margin-top:8px">Documents uploaded by the client will appear here.</div></div>';
+    return;
+  }
+
+  const rows = docs.map(d => {
+    const icon = d.mime_type?.startsWith('image/') ? '🖼️' : d.mime_type === 'application/pdf' ? '📄' : '📎';
+    const size = d.file_size ? (d.file_size > 1048576 ? `${(d.file_size/1048576).toFixed(1)} MB` : `${Math.round(d.file_size/1024)} KB`) : '';
+    const uploadedDate = new Date(d.uploaded_at).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' });
+    const taxYearDisplay = activeTaxYear ? String(activeTaxYear) : '—';
+    const reviewedBadge = d.reviewed
+      ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--green);background:rgba(34,197,94,.12);padding:3px 9px;border-radius:10px">✓ Reviewed</span>`
+      : `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--gold);background:rgba(234,179,8,.12);padding:3px 9px;border-radius:10px">⏳ Pending</span>`;
+    const reviewBtn = !d.reviewed
+      ? `<button onclick="markDocReviewed('${esc(d.id)}')" style="border:1px solid var(--green);background:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;color:var(--green);white-space:nowrap">✓ Mark reviewed</button>`
+      : '';
+    return `<tr>
+      <td style="padding:12px 14px;font-size:13px">
+        <span style="font-size:18px;margin-right:6px">${icon}</span>
+        <span style="font-weight:500">${esc(d.file_name)}</span>
+        ${size ? `<span style="font-size:11px;color:var(--muted);margin-left:6px">${esc(size)}</span>` : ''}
+      </td>
+      <td style="padding:12px 14px;font-size:12px;color:var(--muted)">${esc(d.document_type || d.category || '—')}</td>
+      <td style="padding:12px 14px;font-size:12px;color:var(--muted)">${uploadedDate}</td>
+      <td style="padding:12px 14px;font-size:12px;color:var(--muted)">${taxYearDisplay}</td>
+      <td style="padding:12px 14px">${reviewedBadge}</td>
+      <td style="padding:12px 14px;text-align:right">
+        <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+          <button onclick="viewAdminDoc('${esc(d.file_path)}','${esc(d.file_name)}')"
+            style="border:1px solid var(--border);background:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;color:var(--text);white-space:nowrap">📂 Open</button>
+          ${reviewBtn}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+
+  const reviewedCount = docs.filter(d => d.reviewed).length;
+  main.innerHTML = `
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;flex-wrap:wrap">
+      <span style="font-size:13px;color:var(--muted)">${docs.length} document${docs.length !== 1 ? 's' : ''} · ${reviewedCount} reviewed · ${docs.length - reviewedCount} pending</span>
+      ${activeTaxYear ? `<span style="font-size:12px;font-weight:600;color:var(--accent);background:rgba(79,134,247,.12);padding:3px 10px;border-radius:10px">Tax year: ${activeTaxYear}</span>` : ''}
+    </div>
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;min-width:620px">
+        <thead>
+          <tr style="background:var(--bg-alt,var(--border));border-radius:8px">
+            <th style="padding:9px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">File</th>
+            <th style="padding:9px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Type</th>
+            <th style="padding:9px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Uploaded</th>
+            <th style="padding:9px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Tax Year</th>
+            <th style="padding:9px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Status</th>
+            <th style="padding:9px 14px;text-align:right;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Actions</th>
+          </tr>
+        </thead>
+        <tbody style="border-top:1px solid var(--border)">${rows}</tbody>
+      </table>
+    </div>`;
+}
+
 // ── CLIENTS ────────────────────────────────────────────────
 async function renderClients(container) {
   container.innerHTML = pageShell('Clients', 'Firm Roster', "\n    <button class=\"btn btn-secondary\" onclick=\"openAddClientModal()\">+ Add Client</button>\n  ", '<div class="loading-block"><span class="spinner"></span> Loading clients…</div>');
@@ -4115,6 +4401,18 @@ function openClientDetail(c) {
 function updateClientDropdown() {
   const sel = document.getElementById('client-select');
   if (sel) sel.value = STATE.selectedClientId || '';
+  const tSel = document.getElementById('topbar-client-select');
+  if (tSel) tSel.value = STATE.selectedClientId || '';
+  // Update topbar client badge text (legacy compat)
+  const badge = document.getElementById('topbar-client-badge');
+  if (badge) {
+    if (STATE.selectedClientId) {
+      badge.textContent = selectedClientName();
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
 }
 
 // ── CHART OF ACCOUNTS ──────────────────────────────────────
