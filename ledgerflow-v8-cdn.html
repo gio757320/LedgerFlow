@@ -3473,6 +3473,17 @@ async function renderClientDocuments(container) {
     window._cdocRefresh();
   };
 
+  window.adminDeleteDoc = async function(docId, filePath, fileName) {
+    if (!confirm(`Delete "${fileName}"?\n\nThis removes the file permanently and cannot be undone.`)) return;
+    // Remove storage file (best-effort)
+    if (filePath) await sb.storage.from('client-documents').remove([filePath]).catch(() => {});
+    // Delete DB row
+    const { error } = await sb.from('client_documents').delete().eq('id', docId);
+    if (error) { alert('Could not delete: ' + error.message); return; }
+    refreshUnreviewedCard();
+    window._cdocRefresh();
+  };
+
   if (!docs.length) {
     main.innerHTML = '<div class="empty"><div class="empty-icon">📁</div><div>No documents uploaded yet.</div><div style="font-size:13px;color:var(--muted);margin-top:8px">Documents uploaded by the client will appear here.</div></div>';
     return;
@@ -3504,6 +3515,8 @@ async function renderClientDocuments(container) {
           <button onclick="viewAdminDoc('${esc(d.file_path)}','${esc(d.file_name)}')"
             style="border:1px solid var(--border);background:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;color:var(--text);white-space:nowrap">📂 Open</button>
           ${reviewBtn}
+          <button onclick="adminDeleteDoc('${esc(d.id)}','${esc(d.file_path||'')}','${esc(d.file_name)}')"
+            style="border:1px solid var(--red,#e53e3e);background:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;color:var(--red,#e53e3e);white-space:nowrap">🗑 Delete</button>
         </div>
       </td>
     </tr>`;
@@ -6913,6 +6926,7 @@ async function renderDocQueue(container) {
               ${doc.file_path ? `<button class="btn btn-primary" style="font-size:12px;padding:5px 12px;white-space:nowrap" onclick="dqOpenFile('${esc(doc.file_path)}','${esc(doc.file_name||'file')}')">📄 Open</button>` : ''}
               ${reviewBtn}
               ${clientId ? `<button class="btn btn-secondary" style="font-size:12px;padding:5px 12px;white-space:nowrap" onclick="dqGoToClient('${esc(clientId)}')">Go to client →</button>` : ''}
+              <button class="btn" style="font-size:12px;padding:5px 12px;white-space:nowrap;background:none;border:1px solid var(--red,#e53e3e);color:var(--red,#e53e3e)" onclick="dqDeleteDoc('${esc(doc.id)}','${esc(doc.file_path||'')}','${esc(doc.file_name||'this file')}')">🗑 Delete</button>
             </div>
           </div>
         </div>`;
@@ -6950,6 +6964,48 @@ async function renderDocQueue(container) {
       const row = document.querySelector(`tr[data-client-id="${clientId}"], [data-client-id="${clientId}"]`);
       if (row) row.click();
     }, 600);
+  };
+
+  window.dqDeleteDoc = async function(docId, filePath, fileName) {
+    // Inline confirmation — replace the row's buttons with a confirm prompt
+    const row = document.getElementById(`dq-row-${docId}`);
+    if (!row) return;
+    const btnGroup = row.querySelector('div[style*="flex-shrink:0"]');
+    if (!btnGroup) return;
+    const original = btnGroup.innerHTML;
+    btnGroup.innerHTML = `
+      <span style="font-size:12px;color:var(--red,#e53e3e);font-weight:600">Delete "${esc(fileName)}"?</span>
+      <button class="btn" style="font-size:12px;padding:5px 12px;background:var(--red,#e53e3e);color:#fff;border:none" id="dq-confirm-del-${esc(docId)}">Yes, delete</button>
+      <button class="btn btn-secondary" style="font-size:12px;padding:5px 12px" onclick="document.getElementById('dq-row-${esc(docId)}').querySelector('div[style*=\\'flex-shrink:0\\']').innerHTML = \`${original.replace(/`/g,"'")}\`">Cancel</button>
+    `;
+    document.getElementById(`dq-confirm-del-${docId}`)?.addEventListener('click', async () => {
+      const confirmBtn = document.getElementById(`dq-confirm-del-${docId}`);
+      if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Deleting…'; }
+      // 1. Remove the storage file (best-effort — don't block on errors)
+      if (filePath) {
+        await sb.storage.from('client-documents').remove([filePath]).catch(() => {});
+      }
+      // 2. Delete the database row
+      const { error } = await sb.from('client_documents').delete().eq('id', docId);
+      if (error) {
+        alert('Could not delete: ' + error.message);
+        btnGroup.innerHTML = original;
+        return;
+      }
+      // 3. Remove the card from the DOM immediately, then sync the badge
+      row.remove();
+      refreshUnreviewedCard();
+      // Update the count label
+      const countEl = document.getElementById('dq-count-label');
+      if (countEl) {
+        const remaining = document.querySelectorAll('[id^="dq-row-"]').length;
+        countEl.textContent = remaining ? `${remaining} document${remaining !== 1 ? 's' : ''}` : '';
+      }
+      if (!document.querySelectorAll('[id^="dq-row-"]').length) {
+        const listEl = document.getElementById('dq-list');
+        if (listEl) listEl.innerHTML = '<div class="loading-block">✅ No documents pending review.</div>';
+      }
+    });
   };
 
   // Wire up filter changes
