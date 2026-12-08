@@ -536,6 +536,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="bankimport" id="nav-bankimport-btn">
           <span class="icon">🏦</span> Bank Import
         </button>
+        <button class="nav-item" data-screen="reconcile" id="nav-reconcile-btn">
+          <span class="icon">✅</span> Reconcile
+        </button>
       </div>
 
       <div class="nav-divider" id="nav-payrolltax-divider"></div>
@@ -1348,6 +1351,9 @@ function renderScreen(screen) {
       break;
     case 'bankimport':
       renderBankImport(container);
+      break;
+    case 'reconcile':
+      renderReconciliation(container);
       break;
     case 'routeworth':
       renderRouteWorth(container);
@@ -9842,6 +9848,377 @@ function buildTB(acctMap, totals, client, dates) {
         : totalDr > 0 ? `<div style="margin-top:12px;font-size:12px;color:var(--green);font-weight:600">✅ Debits equal credits.</div>` : ''}
     </div>`;
 }
+
+// ── BANK RECONCILIATION (staff only) ─────────────────────────────────────────
+async function renderReconciliation(container) {
+  if (!STATE.isStaff) {
+    container.innerHTML = '<div class="alert alert-red" style="margin:28px">Access denied.</div>';
+    return;
+  }
+
+  const clientId = STATE.selectedClientId;
+  if (!clientId) {
+    container.innerHTML = `
+      <div style="padding:48px 28px;max-width:540px;margin:0 auto;text-align:center">
+        <div style="font-size:40px;margin-bottom:16px">✅</div>
+        <h2 style="font-size:20px;font-weight:700;margin:0 0 8px">Bank Reconciliation</h2>
+        <p style="font-size:13px;color:var(--muted);margin:0 0 24px">Select a client first to begin a reconciliation.</p>
+      </div>`;
+    return;
+  }
+
+  updateClientDropdown();
+  const clientName = (STATE.clientRows || []).find(c => c.id === clientId)?.full_name || 'Client';
+
+  container.innerHTML = pageShell('Bank Reconciliation', `${esc(clientName)}`, '', `
+    <div id="rec-setup" style="max-width:680px">
+      <div class="card" style="padding:20px;margin-bottom:16px">
+        <div style="font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:14px;text-transform:uppercase">Setup</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+          <div>
+            <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em">Bank Account</label>
+            <select id="rec-acct" style="width:100%;padding:8px 10px;border-radius:7px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px">
+              <option value="">— Choose account —</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em">Statement Period</label>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="rec-from" type="date" style="flex:1;padding:8px 10px;border-radius:7px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px">
+              <span style="color:var(--muted);font-size:11px">to</span>
+              <input id="rec-to" type="date" style="flex:1;padding:8px 10px;border-radius:7px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px">
+            </div>
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em">Opening Balance ($)</label>
+            <input id="rec-open" type="number" step="0.01" placeholder="0.00" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px">
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em">Statement Ending Balance ($)</label>
+            <input id="rec-end" type="number" step="0.01" placeholder="0.00" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px">
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <button class="btn btn-primary" onclick="recLoad()">Load Transactions →</button>
+          <div id="rec-setup-err" style="font-size:12px;color:var(--red);min-height:14px"></div>
+        </div>
+      </div>
+    </div>
+    <div id="rec-work" hidden>
+      <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:16px">
+        <div class="card" style="padding:16px 20px;flex:1;min-width:200px">
+          <div style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Statement Ending</div>
+          <div id="rec-stat-end" style="font-size:22px;font-weight:700;font-variant-numeric:tabular-nums">—</div>
+        </div>
+        <div class="card" style="padding:16px 20px;flex:1;min-width:200px">
+          <div style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Cleared Book Balance</div>
+          <div id="rec-cleared-bal" style="font-size:22px;font-weight:700;font-variant-numeric:tabular-nums">—</div>
+        </div>
+        <div class="card" style="padding:16px 20px;flex:1;min-width:200px;border:2px solid var(--border)">
+          <div style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Difference</div>
+          <div id="rec-diff" style="font-size:22px;font-weight:700;font-variant-numeric:tabular-nums">—</div>
+        </div>
+      </div>
+      <div class="card" style="padding:20px;margin-bottom:14px">
+        <div style="font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:12px;text-transform:uppercase">Transactions — check to mark cleared on statement</div>
+        <div style="overflow-x:auto">
+          <table style="width:100%;border-collapse:collapse;font-size:13px" id="rec-table">
+            <thead><tr>
+              <th style="width:32px;padding:5px 8px;border-bottom:2px solid var(--border)"></th>
+              <th style="text-align:left;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Date</th>
+              <th style="text-align:left;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Description</th>
+              <th style="text-align:right;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Deposits</th>
+              <th style="text-align:right;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Withdrawals</th>
+            </tr></thead>
+            <tbody id="rec-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="rec-outstanding-wrap" style="margin-bottom:14px"></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn btn-primary" id="rec-complete-btn" onclick="recComplete()" disabled>Complete Reconciliation</button>
+        <div id="rec-complete-msg" style="font-size:12px;min-height:14px"></div>
+      </div>
+    </div>
+    <div id="rec-history" style="margin-top:24px"></div>
+  `);
+
+  // Load bank accounts for this client
+  const { data: accts } = await sb.from('accounts')
+    .select('id, account_number, name, subtype')
+    .eq('client_id', clientId)
+    .in('subtype', ['cash', 'checking', 'savings', 'bank'])
+    .eq('is_active', true)
+    .order('account_number');
+
+  const sel = document.getElementById('rec-acct');
+  if (sel) {
+    (accts || []).forEach(a => {
+      const opt = document.createElement('option');
+      opt.value = a.id;
+      opt.textContent = `${a.account_number} — ${a.name}`;
+      sel.appendChild(opt);
+    });
+  }
+
+  // Load completed reconciliation history
+  await recLoadHistory();
+}
+
+// REC state
+const REC = {
+  txns: [],        // {jeId, jlId, date, desc, deposit, withdrawal, cleared}
+  openingBal: 0,
+  statementEnd: 0,
+  acctId: '',
+  clientId: '',
+  recId: null,     // id of current in-progress rec (if resumed)
+
+  get clearedBalance() {
+    // Opening + cleared deposits - cleared withdrawals
+    return this.openingBal
+      + this.txns.filter(t => t.cleared).reduce((s, t) => s + t.deposit - t.withdrawal, 0);
+  },
+  get difference() {
+    return this.statementEnd - this.clearedBalance;
+  },
+};
+
+async function recLoadHistory() {
+  const clientId = STATE.selectedClientId;
+  if (!clientId) return;
+  const wrap = document.getElementById('rec-history');
+  if (!wrap) return;
+
+  const { data } = await sb.from('reconciliations')
+    .select('*, accounts(account_number, name)')
+    .eq('client_id', clientId)
+    .order('period_end', { ascending: false })
+    .limit(10);
+
+  if (!data || !data.length) {
+    wrap.innerHTML = '';
+    return;
+  }
+
+  const rows = data.map(r => {
+    const badge = r.status === 'completed'
+      ? '<span style="color:var(--green);font-size:11px;font-weight:600">✅ Completed</span>'
+      : '<span style="color:var(--gold);font-size:11px;font-weight:600">⏳ In Progress</span>';
+    return `<tr>
+      <td style="padding:6px 8px;font-size:12px;color:var(--muted)">${r.period_start} → ${r.period_end}</td>
+      <td style="padding:6px 8px;font-size:12px">${esc(r.accounts?.account_number || '')} ${esc(r.accounts?.name || '')}</td>
+      <td style="padding:6px 8px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px">$${Number(r.ending_balance).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
+      <td style="padding:6px 8px">${badge}</td>
+    </tr>`;
+  }).join('');
+
+  wrap.innerHTML = `
+    <div class="card" style="padding:20px">
+      <div style="font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:12px;text-transform:uppercase">Reconciliation History</div>
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead><tr>
+            <th style="text-align:left;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Period</th>
+            <th style="text-align:left;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Account</th>
+            <th style="text-align:right;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Ending Balance</th>
+            <th style="text-align:left;padding:5px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase">Status</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+window.recLoad = async function() {
+  const clientId = STATE.selectedClientId;
+  const acctId   = document.getElementById('rec-acct')?.value;
+  const from     = document.getElementById('rec-from')?.value;
+  const to       = document.getElementById('rec-to')?.value;
+  const openStr  = document.getElementById('rec-open')?.value;
+  const endStr   = document.getElementById('rec-end')?.value;
+  const errEl    = document.getElementById('rec-setup-err');
+
+  if (!acctId)  { errEl.textContent = 'Please select a bank account.'; return; }
+  if (!from || !to) { errEl.textContent = 'Please enter the statement period.'; return; }
+  if (openStr === '' || endStr === '') { errEl.textContent = 'Please enter both balances.'; return; }
+  errEl.textContent = '';
+
+  REC.clientId    = clientId;
+  REC.acctId      = acctId;
+  REC.openingBal  = parseFloat(openStr) || 0;
+  REC.statementEnd = parseFloat(endStr) || 0;
+
+  // Load all posted journal lines on this bank account in the period
+  const { data: entries, error: jeErr } = await sb.from('journal_entries')
+    .select('id, entry_date, description')
+    .eq('client_id', clientId)
+    .eq('status', 'posted')
+    .gte('entry_date', from)
+    .lte('entry_date', to)
+    .order('entry_date');
+
+  if (jeErr) { errEl.textContent = jeErr.message; return; }
+
+  const entryIds = (entries || []).map(e => e.id);
+  let lines = [];
+  if (entryIds.length > 0) {
+    const { data: jl, error: jlErr } = await sb.from('journal_lines')
+      .select('id, journal_entry_id, debit, credit')
+      .in('journal_entry_id', entryIds)
+      .eq('account_id', acctId);
+    if (jlErr) { errEl.textContent = jlErr.message; return; }
+    lines = jl || [];
+  }
+
+  // Check if already-cleared items exist for a previous reconciliation on this account/period
+  let clearedSet = new Set();
+  const { data: prevItems } = await sb.from('reconciliation_items')
+    .select('journal_line_id')
+    .in('journal_line_id', lines.map(l => l.id));
+  (prevItems || []).forEach(p => clearedSet.add(p.journal_line_id));
+
+  // Build REC.txns
+  const entryMap = {};
+  (entries || []).forEach(e => { entryMap[e.id] = e; });
+  REC.txns = lines.map(l => {
+    const je = entryMap[l.journal_entry_id] || {};
+    return {
+      jeId: l.journal_entry_id,
+      jlId: l.id,
+      date: je.entry_date || '',
+      desc: je.description || '',
+      deposit:    parseFloat(l.debit  || 0),
+      withdrawal: parseFloat(l.credit || 0),
+      cleared: clearedSet.has(l.id),
+    };
+  });
+
+  document.getElementById('rec-work').hidden = false;
+  recRender();
+};
+
+function recRender() {
+  const tbody = document.getElementById('rec-tbody');
+  if (!tbody) return;
+
+  tbody.innerHTML = REC.txns.map((t, i) => {
+    const dep = t.deposit > 0  ? `<span style="color:var(--green)">$${t.deposit.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>` : '—';
+    const wd  = t.withdrawal > 0 ? `<span style="color:var(--red)">($${t.withdrawal.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})})</span>` : '—';
+    return `<tr style="background:${t.cleared?'rgba(0,184,148,.06)':''}">
+      <td style="padding:6px 8px;text-align:center">
+        <input type="checkbox" ${t.cleared?'checked':''} onchange="recToggle(${i},this.checked)"
+          style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer">
+      </td>
+      <td style="padding:6px 8px;font-size:12px;color:var(--muted);white-space:nowrap">${esc(t.date)}</td>
+      <td style="padding:6px 8px;font-size:13px">${esc(t.desc)}</td>
+      <td style="padding:6px 8px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px">${dep}</td>
+      <td style="padding:6px 8px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px">${wd}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" style="padding:16px 8px;text-align:center;color:var(--muted)">No bank transactions in this period.</td></tr>';
+
+  recUpdateSummary();
+}
+
+window.recToggle = function(i, checked) {
+  if (REC.txns[i]) REC.txns[i].cleared = checked;
+  recUpdateSummary();
+};
+
+function recUpdateSummary() {
+  const fmt = n => '$' + Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const clearedBal = REC.clearedBalance;
+  const diff       = REC.difference;
+  const balanced   = Math.abs(diff) < 0.005;
+
+  const statEl    = document.getElementById('rec-stat-end');
+  const clearEl   = document.getElementById('rec-cleared-bal');
+  const diffEl    = document.getElementById('rec-diff');
+  const complBtn  = document.getElementById('rec-complete-btn');
+  const msgEl     = document.getElementById('rec-complete-msg');
+  const outwrap   = document.getElementById('rec-outstanding-wrap');
+
+  if (statEl)   statEl.textContent   = fmt(REC.statementEnd);
+  if (clearEl)  clearEl.textContent  = fmt(clearedBal);
+
+  if (diffEl) {
+    diffEl.textContent  = balanced ? '$0.00' : (diff > 0 ? '+' : '') + diff.toFixed(2);
+    diffEl.style.color  = balanced ? 'var(--green)' : 'var(--red)';
+  }
+  if (complBtn) complBtn.disabled = !balanced;
+  if (msgEl)    msgEl.textContent = balanced
+    ? '✅ Difference is $0.00 — ready to complete.'
+    : `⚠️ Difference: ${fmt(Math.abs(diff))} — mark all cleared items on the statement.`;
+
+  // Outstanding items panel
+  const outstanding = REC.txns.filter(t => !t.cleared);
+  if (outwrap) {
+    if (outstanding.length === 0) {
+      outwrap.innerHTML = '';
+    } else {
+      const rows = outstanding.map(t => {
+        const amount = t.deposit > 0
+          ? `<span style="color:var(--green)">+$${t.deposit.toFixed(2)}</span>`
+          : `<span style="color:var(--red)">($${t.withdrawal.toFixed(2)})</span>`;
+        return `<tr>
+          <td style="padding:5px 8px;font-size:12px;color:var(--muted)">${esc(t.date)}</td>
+          <td style="padding:5px 8px;font-size:12px">${esc(t.desc)}</td>
+          <td style="padding:5px 8px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px">${amount}</td>
+        </tr>`;
+      }).join('');
+      outwrap.innerHTML = `
+        <div class="card" style="padding:16px 20px;border-left:3px solid var(--gold)">
+          <div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px;text-transform:uppercase">Outstanding Items (not on statement)</div>
+          <table style="width:100%;border-collapse:collapse">
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+    }
+  }
+}
+
+window.recComplete = async function() {
+  if (!STATE.isStaff) return;
+  if (Math.abs(REC.difference) >= 0.005) { showToast('Difference must be $0.00 to complete.', 'red'); return; }
+
+  const btn = document.getElementById('rec-complete-btn');
+  if (btn) btn.disabled = true;
+
+  // Create reconciliation record
+  const { data: rec, error: recErr } = await sb.from('reconciliations').insert({
+    client_id:       REC.clientId,
+    account_id:      REC.acctId,
+    period_start:    document.getElementById('rec-from')?.value,
+    period_end:      document.getElementById('rec-to')?.value,
+    opening_balance: REC.openingBal,
+    ending_balance:  REC.statementEnd,
+    status:          'completed',
+    completed_at:    new Date().toISOString(),
+  }).select('id').single();
+
+  if (recErr) { showToast('Error saving reconciliation: ' + recErr.message, 'red'); if (btn) btn.disabled = false; return; }
+
+  // Insert cleared items
+  const clearedItems = REC.txns
+    .filter(t => t.cleared)
+    .map(t => ({
+      reconciliation_id: rec.id,
+      journal_entry_id:  t.jeId,
+      journal_line_id:   t.jlId,
+      cleared: true,
+    }));
+
+  if (clearedItems.length > 0) {
+    const { error: itemErr } = await sb.from('reconciliation_items').insert(clearedItems);
+    if (itemErr) { showToast('Error saving cleared items: ' + itemErr.message, 'gold'); }
+  }
+
+  showToast(`✅ Reconciliation completed! ${clearedItems.length} items cleared.`, 'green');
+
+  // Refresh history and hide work area
+  document.getElementById('rec-work').hidden = true;
+  await recLoadHistory();
+};
 
 // ── ROUTEWORTH PACKAGES (staff only) ─────────────────────
 async function renderRouteWorth(container) {
