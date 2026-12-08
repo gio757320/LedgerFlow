@@ -769,12 +769,32 @@ let STATE = {
     const otherSelId = e.target.id === 'topbar-client-select' ? 'client-select' : 'topbar-client-select';
     const other = document.getElementById(otherSelId);
     if (other) other.value = STATE.selectedClientId || '';
+    // Persist to localStorage so scope survives refresh
+    try { localStorage.setItem('lf_selected_client', STATE.selectedClientId || ''); } catch (_) {}
+    // Clear any open document preview so stale docs don't bleed across clients
+    window._cdocRefresh = null;
+    window.viewAdminDoc = null;
+    window.markDocReviewed = null;
     updateClientDropdown();
     updateRouteWorthNav();
     renderScreen(STATE.currentScreen);
   }
   document.getElementById('client-select').addEventListener('change', onClientSelectChange);
   document.getElementById('topbar-client-select').addEventListener('change', onClientSelectChange);
+
+  // Helper: select a client, sync the dropdown, persist, and navigate to a screen.
+  // Called from openClientDetail quick-action buttons and modal footer.
+  window.selectClientAndNavigate = function(clientId, screen) {
+    STATE.selectedClientId = clientId || null;
+    try { localStorage.setItem('lf_selected_client', STATE.selectedClientId || ''); } catch (_) {}
+    // Clear stale document callbacks
+    window._cdocRefresh = null;
+    window.viewAdminDoc = null;
+    window.markDocReviewed = null;
+    updateClientDropdown();
+    updateRouteWorthNav();
+    navigateTo(screen || 'client-overview');
+  };
 
   // Mobile menu
   document.getElementById('menu-btn').addEventListener('click', () => {
@@ -1198,6 +1218,19 @@ function showApp() {
 
   updateRouteWorthNav();
 
+  // For staff: restore previously selected client from localStorage so scope
+  // survives page refresh. Only restore if the client still exists in clientRows.
+  if (STATE.isStaff && !STATE.selectedClientId) {
+    try {
+      const saved = localStorage.getItem('lf_selected_client');
+      if (saved && STATE.clientRows.some(r => r.id === saved)) {
+        STATE.selectedClientId = saved;
+        updateClientDropdown();
+        updateClientWorkspaceNav();
+      }
+    } catch (_) {}
+  }
+
   // Individual clients land on cp-home; others on dashboard
   const isIndividual = !STATE.isStaff && STATE.clientRow &&
     (STATE.clientRow.client_type || 'personal') !== 'business';
@@ -1272,6 +1305,9 @@ function renderScreen(screen) {
       break;
     case 'client-documents':
       renderClientDocuments(container);
+      break;
+    case 'doc-queue':
+      renderDocQueue(container);
       break;
     case 'accounts':
       renderChartOfAccounts(container);
@@ -1688,6 +1724,28 @@ async function renderDashboard(container) {
     actEl.innerHTML = actRes.data.map(a => "\n      <div style=\"display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)\">\n        <span style=\"font-size:16px\">".concat(activityIcon(a.action), "</span>\n        <div style=\"min-width:0\">\n          <div style=\"font-size:13px;font-weight:500\">").concat(esc(a.action), "</div>\n          <div style=\"font-size:11px;color:var(--muted)\">").concat(esc(a.actor_name), " · ").concat(relTime(a.logged_at), "</div>\n        </div>\n      </div>\n    ")).join('');
   } else {
     actEl.innerHTML = '<div class="empty"><div class="empty-icon">📋</div>No activity yet.</div>';
+  }
+
+  // Load unreviewed document count for the "Needs review" card
+  refreshUnreviewedCard();
+}
+
+async function refreshUnreviewedCard() {
+  const card = document.getElementById('dash-unreviewed-docs');
+  const txt = document.getElementById('dash-unreviewed-docs-txt');
+  if (!card || !txt) return;
+  try {
+    let q = sb.from('client_documents').select('id', { count: 'exact', head: true }).eq('reviewed', false);
+    if (STATE.selectedClientId) q = q.eq('client_id', STATE.selectedClientId);
+    const { count } = await q;
+    if (count && count > 0) {
+      txt.textContent = `${count} document${count !== 1 ? 's' : ''} need review`;
+      card.hidden = false;
+    } else {
+      card.hidden = true;
+    }
+  } catch (_) {
+    card.hidden = true;
   }
 }
 
@@ -3477,6 +3535,128 @@ async function renderClientDocuments(container) {
     </div>`;
 }
 
+// ── DOC REVIEW QUEUE ───────────────────────────────────────
+async function renderDocQueue(container) {
+  if (!STATE.isStaff) {
+    container.innerHTML = pageShell('Doc Queue', '', '', '<div class="alert alert-red" style="margin:28px">Staff access only.</div>');
+    return;
+  }
+
+  const scopeLabel = STATE.selectedClientId ? selectedClientName() : 'All Clients';
+  container.innerHTML = pageShell('Needs Review', scopeLabel,
+    `<button class="btn btn-secondary" onclick="navigateTo('dashboard')">← Dashboard</button>`,
+    `<div id="dq-main"><div class="loading-block"><span class="spinner"></span> Loading…</div></div>`
+  );
+
+  async function loadQueue() {
+    const main = document.getElementById('dq-main');
+    if (!main) return;
+
+    // Fetch unreviewed docs, with client name
+    let q = sb.from('client_documents')
+      .select('id,file_name,file_path,file_size,mime_type,doc_type,uploaded_at,client_id,reviewed')
+      .eq('reviewed', false)
+      .order('uploaded_at', { ascending: false });
+    if (STATE.selectedClientId) q = q.eq('client_id', STATE.selectedClientId);
+    const { data: docs, error } = await q;
+    if (error) { main.innerHTML = `<div class="alert alert-red">${esc(error.message)}</div>`; return; }
+
+    if (!docs || !docs.length) {
+      main.innerHTML = '<div class="empty"><div class="empty-icon">✅</div><div>All caught up! No documents pending review.</div></div>';
+      // Also hide the dashboard card if we're done
+      const card = document.getElementById('dash-unreviewed-docs');
+      if (card) card.hidden = true;
+      return;
+    }
+
+    // Group by client_id
+    const byClient = {};
+    docs.forEach(d => {
+      if (!byClient[d.client_id]) byClient[d.client_id] = [];
+      byClient[d.client_id].push(d);
+    });
+
+    // Register mark-reviewed handler (re-renders queue and updates dashboard card)
+    window.markDocReviewed = async function(docId) {
+      const { data: { user } } = await sb.auth.getUser();
+      const { error } = await sb.from('client_documents').update({
+        reviewed: true,
+        reviewed_at: new Date().toISOString(),
+        reviewed_by: user?.id
+      }).eq('id', docId);
+      if (error) { alert('Error: ' + error.message); return; }
+      // Re-render queue and refresh dashboard card count
+      await loadQueue();
+      refreshUnreviewedCard();
+    };
+
+    window.viewAdminDoc = async function(path, name) {
+      const { data, error } = await sb.storage.from('client-documents').createSignedUrl(path, 300);
+      if (error) { alert('Could not open file: ' + error.message); return; }
+      window.open(data.signedUrl, '_blank');
+    };
+
+    const sections = Object.entries(byClient).map(([clientId, clientDocs]) => {
+      const clientRow = (STATE.clientRows || []).find(r => r.id === clientId);
+      const clientName = clientRow ? clientRow.full_name : 'Unknown Client';
+
+      const rows = clientDocs.map(d => {
+        const icon = d.mime_type?.startsWith('image/') ? '🖼️' : d.mime_type === 'application/pdf' ? '📄' : '📎';
+        const size = d.file_size ? (d.file_size > 1048576 ? `${(d.file_size/1048576).toFixed(1)} MB` : `${Math.round(d.file_size/1024)} KB`) : '';
+        const uploadedDate = new Date(d.uploaded_at).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' });
+        return `<tr>
+          <td style="padding:11px 14px;font-size:13px">
+            <span style="font-size:16px;margin-right:6px">${icon}</span>
+            <span style="font-weight:500">${esc(d.file_name)}</span>
+            ${size ? `<span style="font-size:11px;color:var(--muted);margin-left:6px">${esc(size)}</span>` : ''}
+          </td>
+          <td style="padding:11px 14px;font-size:12px;color:var(--muted)">${esc(d.doc_type || '—')}</td>
+          <td style="padding:11px 14px;font-size:12px;color:var(--muted)">${uploadedDate}</td>
+          <td style="padding:11px 14px;text-align:right">
+            <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+              <button onclick="viewAdminDoc('${esc(d.file_path)}','${esc(d.file_name)}')"
+                style="border:1px solid var(--border);background:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;color:var(--text);white-space:nowrap">📂 Open</button>
+              <button onclick="markDocReviewed('${esc(d.id)}')"
+                style="border:1px solid var(--green);background:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;color:var(--green);white-space:nowrap">✓ Mark reviewed</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+
+      return `
+        <div style="margin-bottom:28px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+            <div style="font-size:14px;font-weight:600">${esc(clientName)}</div>
+            <button class="btn btn-secondary" style="font-size:12px;padding:4px 12px"
+              onclick="selectClientAndNavigate('${esc(clientId)}','client-documents')">View all docs →</button>
+          </div>
+          <div style="overflow-x:auto">
+            <table style="width:100%;border-collapse:collapse;min-width:520px">
+              <thead>
+                <tr style="background:var(--bg-alt,var(--border))">
+                  <th style="padding:8px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">File</th>
+                  <th style="padding:8px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Type</th>
+                  <th style="padding:8px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Uploaded</th>
+                  <th style="padding:8px 14px;text-align:right;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Actions</th>
+                </tr>
+              </thead>
+              <tbody style="border-top:1px solid var(--border)">${rows}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }).join('');
+
+    main.innerHTML = `
+      <div style="margin-bottom:20px;padding:12px 16px;background:rgba(234,179,8,.1);border:1px solid rgba(234,179,8,.3);border-radius:8px;display:flex;align-items:center;gap:10px">
+        <span style="font-size:18px">📄</span>
+        <span style="font-size:14px;font-weight:600">${docs.length} document${docs.length !== 1 ? 's' : ''} pending review</span>
+      </div>
+      ${sections}`;
+  }
+
+  await loadQueue();
+}
+
 // ── CLIENTS ────────────────────────────────────────────────
 async function renderClients(container) {
   container.innerHTML = pageShell('Clients', 'Firm Roster', "\n    <button class=\"btn btn-secondary\" onclick=\"openAddClientModal()\">+ Add Client</button>\n  ", '<div class="loading-block"><span class="spinner"></span> Loading clients…</div>');
@@ -3531,7 +3711,7 @@ function openClientDetail(c) {
   bd.className = 'modal-backdrop';
   bd.id = 'cdet-backdrop';
   const info = (label, val) => val ? "\n    <div style=\"display:flex;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)\">\n      <span style=\"min-width:140px;font-size:12px;color:var(--muted)\">".concat(label, "</span>\n      <span style=\"font-size:13px;font-weight:500\">").concat(esc(val), "</span>\n    </div>") : '';
-  bd.innerHTML = "\n    <div class=\"modal\" role=\"dialog\" style=\"max-width:520px\">\n      <div class=\"modal-header\">\n        <h3>".concat(esc(c.full_name), "</h3>\n        <button class=\"modal-close\" onclick=\"closeModal('cdet-backdrop')\" aria-label=\"Close\">×</button>\n      </div>\n      <div class=\"modal-body\">\n        <div style=\"margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap\">\n          <span class=\"badge ").concat(c.status === 'active' ? 'badge-green' : 'badge-grey', "\">").concat(esc(c.status || 'inactive'), "</span>\n          <span style=\"font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;").concat((c.client_type || 'personal') === 'business' ? 'background:rgba(234,179,8,.15);color:var(--gold)' : 'background:rgba(34,197,94,.12);color:var(--green)', "\">").concat((c.client_type || 'personal') === 'business' ? '🏢 Business' : '👤 Individual', "</span>\n          <span style=\"font-size:13px;color:var(--muted)\">").concat(esc(c.entity_type || ''), "</span>\n          ").concat(c.regions?.name ? "<span style=\\\"font-size:11px;font-weight:600;padding:2px 9px;border-radius:10px;background:rgba(79,99,210,.1);color:var(--accent)\\\">📍 ".concat(esc(c.regions.name), "</span>") : '', "\n        </div>\n        ").concat(info('Email', c.email), "\n        ").concat(info('Phone', c.phone), "\n        ").concat(info('Address', c.address), "\n        ").concat(info('EIN / ITIN', c.ein), "\n        ").concat(info('State', c.state), "\n        ").concat(info('Region', c.regions?.name || null), "\n        ").concat(info('Industry', c.industry), "\n        ").concat(info('Service Package', c.service_package ? ({starter:'⭐ Starter — $149/mo', essentials:'✨ Essentials — $299/mo', growth:'🚀 Growth — $499/mo', premium:'💎 Premium — $799/mo'})[c.service_package] || c.service_package : null), "\n        ").concat(info('Notes', c.notes), "\n\n        <div style=\"margin-top:20px\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">QUICK ACTIONS</div>\n          <div style=\"display:flex;flex-wrap:wrap;gap:8px\">\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');STATE.selectedClientId='").concat(esc(c.id), "';updateClientDropdown();navigateTo('journal')\">📒 Journal Entries</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');STATE.selectedClientId='").concat(esc(c.id), "';updateClientDropdown();navigateTo('payroll')\">💼 Payroll</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');STATE.selectedClientId='").concat(esc(c.id), "';updateClientDropdown();navigateTo('tax')\">🏛 Tax Returns</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');STATE.selectedClientId='").concat(esc(c.id), "';updateClientDropdown();navigateTo('dashboard')\">📊 Dashboard</button>\n            <button class=\"btn btn-secondary\" id=\"cdet-apply-coa-btn\" onclick=\"openApplyCOAPanel('").concat(esc(c.id), "')\">📂 Apply COA Template</button>\n          </div>\n        </div>\n\n        <div id=\"cdet-coa-panel\" style=\"display:none;margin-top:12px;padding:14px;background:var(--bg);border-radius:8px;border:1px solid var(--border)\">\n          <div style=\"font-size:12px;font-weight:600;margin-bottom:8px\">Select an industry template to load into this client's Chart of Accounts:</div>\n          <select id=\"cdet-coa-industry\" style=\"width:100%;padding:8px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:10px\">\n            <option value=\"\">— Pick an industry —</option>\n            <option>Professional Services</option><option>Medical / Healthcare</option>\n            <option>Salon & Beauty</option><option>Cleaning Services</option>\n            <option>Landscaping & Lawn Care</option><option>Auto Repair & Mechanic</option>\n            <option>Restaurant / Food Service</option><option>Catering</option>\n            <option>Food Truck</option><option>Bar & Nightclub</option>\n            <option>General Contractor</option><option>Plumbing & HVAC</option>\n            <option>Electrical</option><option>Painting & Flooring</option>\n            <option>Retail Store</option><option>E-Commerce/Online Store</option>\n            <option>Wholesale & Distribution</option><option>Trucking/Freight</option>\n            <option>Rideshare/Gig Worker</option><option>Moving Company</option>\n            <option>Real Estate Agent/Broker</option><option>Property Management</option>\n            <option>Short-Term Rental (Airbnb)</option><option>Tech/Software Company</option>\n            <option>IT Services & Consulting</option><option>Marketing & Design Agency</option>\n            <option>Nonprofit Organization</option><option>Church/Religious Organization</option>\n            <option>General/Other</option>\n          </select>\n          <div style=\"font-size:11px;color:var(--muted);margin-bottom:10px\">⚠️ This will add template accounts to this client. Existing accounts are kept.</div>\n          <div style=\"display:flex;gap:8px\">\n            <button class=\"btn btn-primary\" id=\"cdet-coa-apply-btn\" style=\"font-size:12px;padding:6px 14px\">Apply Template</button>\n            <button class=\"btn\" onclick=\"document.getElementById('cdet-coa-panel').style.display='none'\" style=\"font-size:12px;padding:6px 14px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n          </div>\n          <div id=\"cdet-coa-msg\" style=\"font-size:12px;margin-top:8px;min-height:14px\"></div>\n        </div>\n\n        <div style=\"margin-top:20px;padding:14px;background:var(--bg);border-radius:8px;border:1px solid var(--border)\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">🔑 CLIENT PORTAL ACCESS</div>\n          ").concat(c.auth_user_id ? "<div style=\"display:flex;align-items:center;gap:8px\">\n                <span style=\"color:var(--green);font-size:16px\">✓</span>\n                <span style=\"font-size:13px;font-weight:500\">Portal access linked</span>\n              </div>\n              <div style=\"font-size:12px;color:var(--muted);margin-top:4px\">Client email: <strong>".concat(esc(c.email || ''), "</strong></div>\n              <button class=\"btn btn-secondary\" id=\"cdet-resend-btn\" style=\"margin-top:10px;font-size:12px;padding:6px 12px\">↺ Resend password email</button>\n              <div id=\"cdet-resend-msg\" style=\"font-size:12px;margin-top:6px;min-height:16px\"></div>") : "<div style=\"font-size:13px;color:var(--muted);margin-bottom:10px\">This client does not have portal access yet.</div>\n              <div style=\"display:flex;align-items:center;gap:8px\">\n                <input id=\"cdet-portal-email\" type=\"email\" placeholder=\"Client email\" value=\"".concat(esc(c.email || ''), "\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n                <button class=\"btn btn-primary\" id=\"cdet-invite-btn\" style=\"white-space:nowrap;font-size:12px;padding:7px 14px\">Create Login</button>\n              </div>\n              <div id=\"cdet-invite-msg\" style=\"font-size:12px;margin-top:6px;min-height:16px\"></div>"), "\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:10px\">\n            <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em\">📋 TASKS</div>\n            <div style=\"display:flex;gap:6px\">\n              <button class=\"btn\" id=\"cdet-assign-year-btn\" style=\"font-size:11px;padding:4px 10px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">📅 Assign Year Tasks</button>\n              <button class=\"btn btn-primary\" id=\"cdet-add-task-btn\" style=\"font-size:11px;padding:4px 10px\">+ Add Task</button>\n            </div>\n          </div>\n\n          <div id=\"cdet-year-task-panel\" style=\"display:none;background:var(--bg);border-radius:8px;border:1px solid var(--border);padding:14px;margin-bottom:12px\">\n            <div style=\"font-size:12px;font-weight:600;margin-bottom:8px\">Select services to assign tasks for:</div>\n            <div style=\"display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px\">\n              <label style=\"display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer\"><input type=\"checkbox\" id=\"yt-svc-tax\" style=\"width:auto;accent-color:var(--gold)\" onchange=\"ytUpdatePreview()\"> 🏛 Tax Returns</label>\n              <label style=\"display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer\"><input type=\"checkbox\" id=\"yt-svc-bookkeeping\" style=\"width:auto;accent-color:var(--gold)\" onchange=\"ytUpdatePreview()\"> 📒 Bookkeeping</label>\n              <label style=\"display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer\"><input type=\"checkbox\" id=\"yt-svc-payroll\" style=\"width:auto;accent-color:var(--gold)\" onchange=\"ytUpdatePreview()\"> 💼 Payroll</label>\n            </div>\n            <div id=\"yt-tasks-preview\"></div>\n            <div style=\"display:flex;gap:8px;margin-top:10px\">\n              <button class=\"btn btn-primary\" id=\"yt-assign-btn\" style=\"font-size:12px;padding:6px 14px\">Assign Selected Tasks</button>\n              <button class=\"btn\" onclick=\"document.getElementById('cdet-year-task-panel').style.display='none';document.getElementById('cdet-assign-year-btn').style.display=''\" style=\"font-size:12px;padding:6px 14px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n            </div>\n            <div id=\"yt-err\" style=\"font-size:12px;color:var(--red);margin-top:6px;min-height:14px\"></div>\n          </div>\n\n          <div id=\"cdet-task-form\" style=\"display:none;background:var(--bg);border-radius:8px;border:1px solid var(--border);padding:12px;margin-bottom:12px\">\n            <input id=\"cdet-task-title\" type=\"text\" placeholder=\"Task title\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:8px\">\n            <textarea id=\"cdet-task-desc\" placeholder=\"Description (optional)\" rows=\"2\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;resize:vertical;margin-bottom:8px\"></textarea>\n            <div style=\"display:flex;gap:8px;align-items:center\">\n              <select id=\"cdet-task-priority\" style=\"padding:6px 8px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px\">\n                <option value=\"normal\">Normal</option>\n                <option value=\"urgent\">🔴 Urgent</option>\n                <option value=\"low\">⚪ Low</option>\n              </select>\n              <input id=\"cdet-task-due\" type=\"date\" style=\"padding:6px 8px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px\">\n              <button class=\"btn btn-primary\" id=\"cdet-task-save\" style=\"font-size:12px;padding:6px 12px\">Save</button>\n              <button class=\"btn\" id=\"cdet-task-cancel\" style=\"font-size:12px;padding:6px 12px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n            </div>\n            <div id=\"cdet-task-err\" style=\"font-size:12px;color:var(--red);margin-top:6px;min-height:14px\"></div>\n          </div>\n          <div id=\"cdet-tasks-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">📁 CLIENT DOCUMENTS</div>\n          <div id=\"cdet-docs-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:10px\">\n            <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em\">💳 BILLING</div>\n            <button class=\"btn btn-primary\" id=\"cdet-add-bill-btn\" style=\"font-size:11px;padding:4px 10px\">+ Add Charge</button>\n          </div>\n          <div id=\"cdet-bill-form\" style=\"display:none;background:var(--bg);border-radius:8px;border:1px solid var(--border);padding:12px;margin-bottom:12px\">\n            <input id=\"cdet-bill-desc\" type=\"text\" placeholder=\"Description (e.g. Tax prep 2024)\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:8px\">\n            <div style=\"display:flex;gap:8px;margin-bottom:8px\">\n              <input id=\"cdet-bill-amount\" type=\"number\" min=\"0\" step=\"0.01\" placeholder=\"Amount $\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n              <input id=\"cdet-bill-due\" type=\"date\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n              <select id=\"cdet-bill-status\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n                <option value=\"unpaid\">Unpaid</option>\n                <option value=\"paid\">Paid</option>\n                <option value=\"void\">Void</option>\n              </select>\n            </div>\n            <input id=\"cdet-bill-notes\" type=\"text\" placeholder=\"Notes (optional)\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:8px\">\n            <div style=\"display:flex;gap:8px\">\n              <button class=\"btn btn-primary\" id=\"cdet-bill-save\" style=\"font-size:12px;padding:6px 12px\">Save Charge</button>\n              <button class=\"btn\" id=\"cdet-bill-cancel\" style=\"font-size:12px;padding:6px 12px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n            </div>\n            <div id=\"cdet-bill-err\" style=\"font-size:12px;color:var(--red);margin-top:6px;min-height:14px\"></div>\n          </div>\n          <div id=\"cdet-billing-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">🧾 CLIENT INVOICES</div>\n          <div id=\"cdet-invoices-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div id=\"cdet-contacts-wrapper\"></div>\n\n      </div>\n      <div class=\"modal-footer\">\n        <button class=\"btn\" onclick=\"closeModal('cdet-backdrop')\" style=\"background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Close</button>\n        <button class=\"btn\" id=\"cdet-edit-btn\" style=\"margin-left:auto;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">✏️ Edit Info</button>\n        <button class=\"btn btn-primary\" onclick=\"closeModal('cdet-backdrop');STATE.selectedClientId='").concat(esc(c.id), "';updateClientDropdown();navigateTo('dashboard')\">Select Client →</button>\n      </div>\n    </div>");
+  bd.innerHTML = "\n    <div class=\"modal\" role=\"dialog\" style=\"max-width:520px\">\n      <div class=\"modal-header\">\n        <h3>".concat(esc(c.full_name), "</h3>\n        <button class=\"modal-close\" onclick=\"closeModal('cdet-backdrop')\" aria-label=\"Close\">×</button>\n      </div>\n      <div class=\"modal-body\">\n        <div style=\"margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap\">\n          <span class=\"badge ").concat(c.status === 'active' ? 'badge-green' : 'badge-grey', "\">").concat(esc(c.status || 'inactive'), "</span>\n          <span style=\"font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;").concat((c.client_type || 'personal') === 'business' ? 'background:rgba(234,179,8,.15);color:var(--gold)' : 'background:rgba(34,197,94,.12);color:var(--green)', "\">").concat((c.client_type || 'personal') === 'business' ? '🏢 Business' : '👤 Individual', "</span>\n          <span style=\"font-size:13px;color:var(--muted)\">").concat(esc(c.entity_type || ''), "</span>\n          ").concat(c.regions?.name ? "<span style=\\\"font-size:11px;font-weight:600;padding:2px 9px;border-radius:10px;background:rgba(79,99,210,.1);color:var(--accent)\\\">📍 ".concat(esc(c.regions.name), "</span>") : '', "\n        </div>\n        ").concat(info('Email', c.email), "\n        ").concat(info('Phone', c.phone), "\n        ").concat(info('Address', c.address), "\n        ").concat(info('EIN / ITIN', c.ein), "\n        ").concat(info('State', c.state), "\n        ").concat(info('Region', c.regions?.name || null), "\n        ").concat(info('Industry', c.industry), "\n        ").concat(info('Service Package', c.service_package ? ({starter:'⭐ Starter — $149/mo', essentials:'✨ Essentials — $299/mo', growth:'🚀 Growth — $499/mo', premium:'💎 Premium — $799/mo'})[c.service_package] || c.service_package : null), "\n        ").concat(info('Notes', c.notes), "\n\n        <div style=\"margin-top:20px\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">QUICK ACTIONS</div>\n          <div style=\"display:flex;flex-wrap:wrap;gap:8px\">\n            <button class=\"btn btn-primary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','client-overview')\">🏠 Open Workspace</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','client-documents')\">📁 Documents</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','journal')\">📒 Journal Entries</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','payroll')\">💼 Payroll</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','tax')\">🏛 Tax Returns</button>\n            <button class=\"btn btn-secondary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','dashboard')\">📊 Dashboard</button>\n            <button class=\"btn btn-secondary\" id=\"cdet-apply-coa-btn\" onclick=\"openApplyCOAPanel('").concat(esc(c.id), "')\">📂 Apply COA Template</button>\n          </div>\n        </div>\n\n        <div id=\"cdet-coa-panel\" style=\"display:none;margin-top:12px;padding:14px;background:var(--bg);border-radius:8px;border:1px solid var(--border)\">\n          <div style=\"font-size:12px;font-weight:600;margin-bottom:8px\">Select an industry template to load into this client's Chart of Accounts:</div>\n          <select id=\"cdet-coa-industry\" style=\"width:100%;padding:8px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:10px\">\n            <option value=\"\">— Pick an industry —</option>\n            <option>Professional Services</option><option>Medical / Healthcare</option>\n            <option>Salon & Beauty</option><option>Cleaning Services</option>\n            <option>Landscaping & Lawn Care</option><option>Auto Repair & Mechanic</option>\n            <option>Restaurant / Food Service</option><option>Catering</option>\n            <option>Food Truck</option><option>Bar & Nightclub</option>\n            <option>General Contractor</option><option>Plumbing & HVAC</option>\n            <option>Electrical</option><option>Painting & Flooring</option>\n            <option>Retail Store</option><option>E-Commerce/Online Store</option>\n            <option>Wholesale & Distribution</option><option>Trucking/Freight</option>\n            <option>Rideshare/Gig Worker</option><option>Moving Company</option>\n            <option>Real Estate Agent/Broker</option><option>Property Management</option>\n            <option>Short-Term Rental (Airbnb)</option><option>Tech/Software Company</option>\n            <option>IT Services & Consulting</option><option>Marketing & Design Agency</option>\n            <option>Nonprofit Organization</option><option>Church/Religious Organization</option>\n            <option>General/Other</option>\n          </select>\n          <div style=\"font-size:11px;color:var(--muted);margin-bottom:10px\">⚠️ This will add template accounts to this client. Existing accounts are kept.</div>\n          <div style=\"display:flex;gap:8px\">\n            <button class=\"btn btn-primary\" id=\"cdet-coa-apply-btn\" style=\"font-size:12px;padding:6px 14px\">Apply Template</button>\n            <button class=\"btn\" onclick=\"document.getElementById('cdet-coa-panel').style.display='none'\" style=\"font-size:12px;padding:6px 14px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n          </div>\n          <div id=\"cdet-coa-msg\" style=\"font-size:12px;margin-top:8px;min-height:14px\"></div>\n        </div>\n\n        <div style=\"margin-top:20px;padding:14px;background:var(--bg);border-radius:8px;border:1px solid var(--border)\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">🔑 CLIENT PORTAL ACCESS</div>\n          ").concat(c.auth_user_id ? "<div style=\"display:flex;align-items:center;gap:8px\">\n                <span style=\"color:var(--green);font-size:16px\">✓</span>\n                <span style=\"font-size:13px;font-weight:500\">Portal access linked</span>\n              </div>\n              <div style=\"font-size:12px;color:var(--muted);margin-top:4px\">Client email: <strong>".concat(esc(c.email || ''), "</strong></div>\n              <button class=\"btn btn-secondary\" id=\"cdet-resend-btn\" style=\"margin-top:10px;font-size:12px;padding:6px 12px\">↺ Resend password email</button>\n              <div id=\"cdet-resend-msg\" style=\"font-size:12px;margin-top:6px;min-height:16px\"></div>") : "<div style=\"font-size:13px;color:var(--muted);margin-bottom:10px\">This client does not have portal access yet.</div>\n              <div style=\"display:flex;align-items:center;gap:8px\">\n                <input id=\"cdet-portal-email\" type=\"email\" placeholder=\"Client email\" value=\"".concat(esc(c.email || ''), "\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n                <button class=\"btn btn-primary\" id=\"cdet-invite-btn\" style=\"white-space:nowrap;font-size:12px;padding:7px 14px\">Create Login</button>\n              </div>\n              <div id=\"cdet-invite-msg\" style=\"font-size:12px;margin-top:6px;min-height:16px\"></div>"), "\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:10px\">\n            <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em\">📋 TASKS</div>\n            <div style=\"display:flex;gap:6px\">\n              <button class=\"btn\" id=\"cdet-assign-year-btn\" style=\"font-size:11px;padding:4px 10px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">📅 Assign Year Tasks</button>\n              <button class=\"btn btn-primary\" id=\"cdet-add-task-btn\" style=\"font-size:11px;padding:4px 10px\">+ Add Task</button>\n            </div>\n          </div>\n\n          <div id=\"cdet-year-task-panel\" style=\"display:none;background:var(--bg);border-radius:8px;border:1px solid var(--border);padding:14px;margin-bottom:12px\">\n            <div style=\"font-size:12px;font-weight:600;margin-bottom:8px\">Select services to assign tasks for:</div>\n            <div style=\"display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px\">\n              <label style=\"display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer\"><input type=\"checkbox\" id=\"yt-svc-tax\" style=\"width:auto;accent-color:var(--gold)\" onchange=\"ytUpdatePreview()\"> 🏛 Tax Returns</label>\n              <label style=\"display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer\"><input type=\"checkbox\" id=\"yt-svc-bookkeeping\" style=\"width:auto;accent-color:var(--gold)\" onchange=\"ytUpdatePreview()\"> 📒 Bookkeeping</label>\n              <label style=\"display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer\"><input type=\"checkbox\" id=\"yt-svc-payroll\" style=\"width:auto;accent-color:var(--gold)\" onchange=\"ytUpdatePreview()\"> 💼 Payroll</label>\n            </div>\n            <div id=\"yt-tasks-preview\"></div>\n            <div style=\"display:flex;gap:8px;margin-top:10px\">\n              <button class=\"btn btn-primary\" id=\"yt-assign-btn\" style=\"font-size:12px;padding:6px 14px\">Assign Selected Tasks</button>\n              <button class=\"btn\" onclick=\"document.getElementById('cdet-year-task-panel').style.display='none';document.getElementById('cdet-assign-year-btn').style.display=''\" style=\"font-size:12px;padding:6px 14px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n            </div>\n            <div id=\"yt-err\" style=\"font-size:12px;color:var(--red);margin-top:6px;min-height:14px\"></div>\n          </div>\n\n          <div id=\"cdet-task-form\" style=\"display:none;background:var(--bg);border-radius:8px;border:1px solid var(--border);padding:12px;margin-bottom:12px\">\n            <input id=\"cdet-task-title\" type=\"text\" placeholder=\"Task title\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:8px\">\n            <textarea id=\"cdet-task-desc\" placeholder=\"Description (optional)\" rows=\"2\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;resize:vertical;margin-bottom:8px\"></textarea>\n            <div style=\"display:flex;gap:8px;align-items:center\">\n              <select id=\"cdet-task-priority\" style=\"padding:6px 8px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px\">\n                <option value=\"normal\">Normal</option>\n                <option value=\"urgent\">🔴 Urgent</option>\n                <option value=\"low\">⚪ Low</option>\n              </select>\n              <input id=\"cdet-task-due\" type=\"date\" style=\"padding:6px 8px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:12px\">\n              <button class=\"btn btn-primary\" id=\"cdet-task-save\" style=\"font-size:12px;padding:6px 12px\">Save</button>\n              <button class=\"btn\" id=\"cdet-task-cancel\" style=\"font-size:12px;padding:6px 12px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n            </div>\n            <div id=\"cdet-task-err\" style=\"font-size:12px;color:var(--red);margin-top:6px;min-height:14px\"></div>\n          </div>\n          <div id=\"cdet-tasks-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">📁 CLIENT DOCUMENTS</div>\n          <div id=\"cdet-docs-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"display:flex;align-items:center;justify-content:space-between;margin-bottom:10px\">\n            <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em\">💳 BILLING</div>\n            <button class=\"btn btn-primary\" id=\"cdet-add-bill-btn\" style=\"font-size:11px;padding:4px 10px\">+ Add Charge</button>\n          </div>\n          <div id=\"cdet-bill-form\" style=\"display:none;background:var(--bg);border-radius:8px;border:1px solid var(--border);padding:12px;margin-bottom:12px\">\n            <input id=\"cdet-bill-desc\" type=\"text\" placeholder=\"Description (e.g. Tax prep 2024)\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:8px\">\n            <div style=\"display:flex;gap:8px;margin-bottom:8px\">\n              <input id=\"cdet-bill-amount\" type=\"number\" min=\"0\" step=\"0.01\" placeholder=\"Amount $\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n              <input id=\"cdet-bill-due\" type=\"date\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n              <select id=\"cdet-bill-status\" style=\"flex:1;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px\">\n                <option value=\"unpaid\">Unpaid</option>\n                <option value=\"paid\">Paid</option>\n                <option value=\"void\">Void</option>\n              </select>\n            </div>\n            <input id=\"cdet-bill-notes\" type=\"text\" placeholder=\"Notes (optional)\" style=\"width:100%;box-sizing:border-box;padding:7px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;margin-bottom:8px\">\n            <div style=\"display:flex;gap:8px\">\n              <button class=\"btn btn-primary\" id=\"cdet-bill-save\" style=\"font-size:12px;padding:6px 12px\">Save Charge</button>\n              <button class=\"btn\" id=\"cdet-bill-cancel\" style=\"font-size:12px;padding:6px 12px;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Cancel</button>\n            </div>\n            <div id=\"cdet-bill-err\" style=\"font-size:12px;color:var(--red);margin-top:6px;min-height:14px\"></div>\n          </div>\n          <div id=\"cdet-billing-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div style=\"margin-top:20px\">\n          <div style=\"font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px\">🧾 CLIENT INVOICES</div>\n          <div id=\"cdet-invoices-list\"><span class=\"spinner\" style=\"width:14px;height:14px\"></span></div>\n        </div>\n\n        <div id=\"cdet-contacts-wrapper\"></div>\n\n      </div>\n      <div class=\"modal-footer\">\n        <button class=\"btn\" onclick=\"closeModal('cdet-backdrop')\" style=\"background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">Close</button>\n        <button class=\"btn\" id=\"cdet-edit-btn\" style=\"margin-left:auto;background:var(--surface);color:var(--text);border:1.5px solid var(--border)\">✏️ Edit Info</button>\n        <button class=\"btn btn-primary\" onclick=\"closeModal('cdet-backdrop');selectClientAndNavigate('").concat(esc(c.id), "','client-overview')\">Open Workspace →</button>\n      </div>\n    </div>");
   document.body.appendChild(bd);
   bd.addEventListener('click', e => {
     if (e.target === bd) closeModal('cdet-backdrop');
@@ -3987,7 +4167,7 @@ function openClientDetail(c) {
         <div style="margin-top:20px">
           <div style="font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin-bottom:10px">📒 CONTACTS / CUSTOMER BOOK</div>
           <div id="cdet-contacts-list"><span class="spinner" style="width:14px;height:14px"></span></div>
-          <button class="btn btn-secondary" onclick="closeModal('cdet-backdrop');STATE.selectedClientId='` + c.id + `';updateClientDropdown();navigateTo('contacts')" style="font-size:12px;padding:5px 12px;margin-top:10px">Manage Contacts →</button>
+          <button class="btn btn-secondary" onclick="closeModal('cdet-backdrop');selectClientAndNavigate('` + c.id + `','contacts')" style="font-size:12px;padding:5px 12px;margin-top:10px">Manage Contacts →</button>
         </div>`;
     }
     loadAdminContacts();
