@@ -533,6 +533,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="client-documents" id="nav-client-docs-btn">
           <span class="icon">📁</span> Documents
         </button>
+        <button class="nav-item" data-screen="bankimport" id="nav-bankimport-btn">
+          <span class="icon">🏦</span> Bank Import
+        </button>
       </div>
 
       <div class="nav-divider" id="nav-payrolltax-divider"></div>
@@ -551,9 +554,6 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <div class="nav-label">Firm</div>
         <button class="nav-item" data-screen="reports">
           <span class="icon">📈</span> Reports
-        </button>
-        <button class="nav-item" data-screen="bankimport" id="nav-bankimport-btn">
-          <span class="icon">🏦</span> Bank Import
         </button>
         <button class="nav-item" data-screen="adminInvoices">
           <span class="icon">🧾</span> Invoices
@@ -775,6 +775,8 @@ let STATE = {
     window._cdocRefresh = null;
     window.viewAdminDoc = null;
     window.markDocReviewed = null;
+    // Clear bank import state so a batch from the previous client can't carry over
+    BI.reset();
     updateClientDropdown();
     updateRouteWorthNav();
     renderScreen(STATE.currentScreen);
@@ -791,6 +793,8 @@ let STATE = {
     window._cdocRefresh = null;
     window.viewAdminDoc = null;
     window.markDocReviewed = null;
+    // Clear bank import state so a batch from the previous client can't carry over
+    BI.reset();
     updateClientDropdown();
     updateRouteWorthNav();
     navigateTo(screen || 'client-overview');
@@ -7693,6 +7697,15 @@ const BI = {
   accounts: [],          // client accounts for categorization
   postQueue: [],         // rows checked for posting
   selectedCashAcctId: '',// which bank account the CSV belongs to
+  reset() {
+    this.rows = [];
+    this.accounts = [];
+    this.postQueue = [];
+    this.selectedCashAcctId = '';
+    // Clear the file input so the same file can be re-selected after a client switch
+    const fi = document.getElementById('bi-file');
+    if (fi) fi.value = '';
+  },
 };
 
 async function renderBankImport(container) {
@@ -7702,10 +7715,38 @@ async function renderBankImport(container) {
   }
   const clientId = STATE.selectedClientId;
 
+  // If no client is selected (e.g. staff arrived via a saved link while in All-clients scope),
+  // show a clear selection prompt rather than a broken upload form.
+  if (!clientId) {
+    const clientOpts = (STATE.clientRows || [])
+      .filter(c => c.status === 'active')
+      .sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''))
+      .map(c => `<option value="${esc(c.id)}">${esc(c.full_name)}</option>`)
+      .join('');
+    container.innerHTML = `
+    <div style="padding:48px 28px;max-width:540px;margin:0 auto;text-align:center">
+      <div style="font-size:40px;margin-bottom:16px">🏦</div>
+      <h2 style="font-size:20px;font-weight:700;margin:0 0 8px">Bank CSV Import</h2>
+      <p style="font-size:13px;color:var(--muted);margin:0 0 24px">
+        Select a client to begin. The import will be scoped to that client's accounts and journal.
+      </p>
+      <div style="display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap">
+        <select id="bi-client-picker" style="padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:14px;min-width:220px">
+          <option value="">— Choose a client —</option>
+          ${clientOpts}
+        </select>
+        <button class="btn btn-primary" onclick="(function(){
+          const v=document.getElementById('bi-client-picker').value;
+          if(!v){showToast('Please choose a client first','gold');return;}
+          selectClientAndNavigate(v,'bankimport');
+        })()">Go →</button>
+      </div>
+    </div>`;
+    return;
+  }
+
   // Resolve client name for display
-  const biClientName = clientId
-    ? ((STATE.clientRows || []).find(c => c.id === clientId)?.full_name || 'Selected Client')
-    : null;
+  const biClientName = (STATE.clientRows || []).find(c => c.id === clientId)?.full_name || 'Selected Client';
 
   container.innerHTML = `
   <div style="padding:28px 28px 48px;max-width:1100px">
@@ -7717,14 +7758,11 @@ async function renderBankImport(container) {
           Supports Bank of America, Chase, Wells Fargo, Citi, Capital One, and most banks.
         </p>
       </div>
-      ${!clientId
-        ? '<div class="alert" style="background:rgba(201,150,58,.12);color:var(--gold);border:none;padding:10px 16px;border-radius:8px;font-size:13px;font-weight:500">⚠️ Select a client first</div>'
-        : `<div style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;background:rgba(30,64,175,.08);border:1.5px solid rgba(30,64,175,.18);flex-wrap:wrap">
-             <span style="font-size:13px;font-weight:700;color:var(--navy)">👤 ${esc(biClientName)}</span>
-             <span style="color:var(--border)">│</span>
-             <span id="bi-acct-chip" style="font-size:12px;color:var(--muted)">No bank account selected</span>
-           </div>`
-      }
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;background:rgba(30,64,175,.08);border:1.5px solid rgba(30,64,175,.18);flex-wrap:wrap">
+        <span style="font-size:13px;font-weight:700;color:var(--navy)">👤 ${esc(biClientName)}</span>
+        <span style="color:var(--border)">│</span>
+        <span id="bi-acct-chip" style="font-size:12px;color:var(--muted)">No bank account selected</span>
+      </div>
     </div>
 
     <!-- Upload area -->
