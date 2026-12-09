@@ -1492,7 +1492,10 @@ function renderScreen(screen) {
     case 'biztaxes':
       renderTaxes(container);
       break;
-    case 'bizbank': case 'biztransactions': case 'bizemployees':
+    case 'bizemployees':
+      renderEmployees(container);
+      break;
+    case 'bizbank': case 'biztransactions':
       renderBizComingSoon(container, screen);
       break;
     default:
@@ -2811,7 +2814,6 @@ async function renderBizCharts(c) {
 const BIZ_SOON = {
   bizbank: { icon: '🏦', title: 'Bank and Credit Cards', text: 'Connect or import your bank and credit card activity, see balances, and match each line to an expense or deposit.', next: [] },
   biztransactions: { icon: '🔁', title: 'Transactions', text: 'One list of all your money in and out: bank, credit card, invoices and bills, with search and filters.', next: [['Open income entries', 'income'], ['Open expenses', 'expenses']] },
-  bizemployees: { icon: '🧑‍💼', title: 'Employees', text: 'Basic employee information for your business: name, role, pay type and hire date.', next: [] },
 };
 function renderBizComingSoon(container, key) {
   const d = BIZ_SOON[key];
@@ -6416,6 +6418,131 @@ async function renderTaxes(container) {
     await load(); txOpenPay(lid);
   };
 
+  await load();
+}
+
+// ════════════════════════════════════════════════════════════
+//  EMPLOYEES (basic info). Same `employees` table the firm uses for payroll. No Social Security numbers are collected here.
+// ════════════════════════════════════════════════════════════
+async function renderEmployees(container) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  if (!clientId) { container.innerHTML = pageShell('Employees', '', '', `<div class="empty"><div class="empty-icon">🧑‍💼</div>No client selected.</div>`); return; }
+  container.innerHTML = pageShell('Employees', STATE.isStaff ? selectedClientName() : 'The people who work for your business. Your accountant uses this list for payroll.', '', `
+    <div id="em-summary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:wrap;gap:12px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0">
+        <input id="em-search" class="input" placeholder="🔍 Search name or job…" style="max-width:260px;min-width:0" oninput="emRefresh()">
+        <select id="em-filter" class="input" style="max-width:170px;min-width:0" onchange="emRefresh()"><option value="active">Current</option><option value="former">Former</option><option value="all">Everyone</option></select>
+      </div>
+      <button class="btn btn-primary" onclick="emOpen()">+ Add Employee</button>
+    </div>
+    <div id="em-list"><span class="spinner"></span></div>
+    <div id="em-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;align-items:center;justify-content:center;padding:16px">
+      <div style="background:var(--surface);border-radius:12px;width:100%;max-width:540px;max-height:90vh;overflow-y:auto" id="em-modal-box"></div>
+    </div>`);
+  const money = n => bizMoney(parseFloat(n || 0));
+  const TYPE = { FT: 'Full-time', PT: 'Part-time', Contractor: 'Contractor', Seasonal: 'Seasonal' };
+  const FREQ = { weekly: 'Weekly', 'bi-weekly': 'Every 2 weeks', 'semi-monthly': 'Twice a month', monthly: 'Monthly' };
+  const todayStr = new Date().toISOString().slice(0, 10);
+  let all = [];
+  async function load() {
+    const { data, error } = await sb.from('employees').select('id,client_id,full_name,email,job_title,department,employment_type,pay_type,pay_rate,pay_frequency,status,hire_date').eq('client_id', clientId).order('full_name');
+    const el = document.getElementById('em-list');
+    if (error) { if (el) el.innerHTML = `<div class="alert alert-red">${esc(error.message)}</div>`; return; }
+    all = data || []; draw();
+  }
+  const isCurrent = e => (e.status || 'active') === 'active';
+  function tenure(d) {
+    if (!d) return '';
+    const a = new Date(d + 'T00:00:00'), b = new Date(todayStr + 'T00:00:00');
+    let m = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth(); if (b.getDate() < a.getDate()) m--;
+    if (m < 0) return 'starts ' + d;
+    return m < 1 ? 'less than a month' : m < 12 ? m + ' mo' : (Math.floor(m / 12) + ' yr' + (m % 12 ? ' ' + (m % 12) + ' mo' : ''));
+  }
+  function draw() {
+    const q = (document.getElementById('em-search')?.value || '').toLowerCase().trim();
+    const f = document.getElementById('em-filter')?.value || 'active';
+    const cur = all.filter(isCurrent);
+    const sumEl = document.getElementById('em-summary');
+    const tile = (l, v) => `<div style="flex:1 1 140px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px"><div style="font-size:11px;color:var(--muted)">${l}</div><div style="font-size:18px;font-weight:700">${v}</div></div>`;
+    if (sumEl) sumEl.innerHTML = all.length ? tile('Current employees', cur.length) + tile('Full-time', cur.filter(e => e.employment_type === 'FT').length) + tile('Part-time / other', cur.filter(e => e.employment_type !== 'FT').length) + (all.length - cur.length ? tile('Former', all.length - cur.length) : '') : '';
+    const rows = all.filter(e => (f === 'all' || (f === 'active') === isCurrent(e)) && (!q || (e.full_name || '').toLowerCase().includes(q) || (e.job_title || '').toLowerCase().includes(q) || (e.department || '').toLowerCase().includes(q)));
+    const el = document.getElementById('em-list'); if (!el) return;
+    if (!rows.length) { el.innerHTML = `<div class="empty"><div class="empty-icon">🧑‍💼</div>${esc(all.length ? 'Nobody matches.' : 'No employees yet. Add your first employee above.')}</div>`; return; }
+    el.innerHTML = rows.map(e => {
+      const pay = parseFloat(e.pay_rate) > 0 ? (e.pay_type === 'hourly' ? `${money(e.pay_rate)} per hour` : `${money(e.pay_rate)} per year`) : 'Pay not set';
+      const badge = isCurrent(e) ? '' : ` <span style="font-size:11px;font-weight:600;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:1px 6px">${e.status === 'terminated' ? 'Left' : 'Inactive'}</span>`;
+      return `<div class="card" style="margin-bottom:12px;${isCurrent(e) ? '' : 'opacity:.7'}">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="flex:1;min-width:200px">
+            <div style="font-weight:700;font-size:15px;overflow-wrap:anywhere">${esc(e.full_name)}${badge}</div>
+            <div style="font-size:13px;color:var(--muted);margin-top:2px">${esc([e.job_title, e.department].filter(Boolean).join(' · ') || 'No job title')} · ${esc(TYPE[e.employment_type] || e.employment_type)}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:6px;font-size:12px">
+              ${e.email ? `<div>✉️ <a href="mailto:${esc(e.email)}" style="color:var(--navy)">${esc(e.email)}</a></div>` : ''}
+              ${e.hire_date ? `<div>📅 Hired ${esc(e.hire_date)}${isCurrent(e) ? ` (${esc(tenure(e.hire_date))})` : ''}</div>` : ''}
+            </div>
+          </div>
+          <div style="text-align:right"><div style="font-size:11px;color:var(--muted)">${e.pay_type === 'hourly' ? 'Hourly' : 'Salary'} · ${esc(FREQ[e.pay_frequency] || e.pay_frequency)}</div><div style="font-weight:700;font-variant-numeric:tabular-nums">${pay}</div></div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button class="em-edit" data-eid="${esc(e.id)}" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--text)">Edit</button>
+            <button class="em-del" data-eid="${esc(e.id)}" style="border:1px solid var(--red);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--red)">Delete</button>
+          </div></div></div>`;
+    }).join('');
+    el.querySelectorAll('.em-edit').forEach(b => b.addEventListener('click', () => emOpen(b.dataset.eid)));
+    el.querySelectorAll('.em-del').forEach(b => b.addEventListener('click', () => emDelete(b.dataset.eid)));
+  }
+  window.emRefresh = draw;
+  const lbl = t => `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">${t}</label>`;
+  const inp = 'min-width:0;width:100%;box-sizing:border-box';
+  window.emClose = () => { const m = document.getElementById('em-modal'); if (m) m.style.display = 'none'; };
+  window.emPayType = () => { const h = document.getElementById('em-paytype')?.value === 'hourly'; const l = document.getElementById('em-rate-label'); if (l) l.textContent = h ? 'Pay per hour ($)' : 'Salary per year ($)'; };
+  window.emOpen = function (id) {
+    const e = id ? all.find(x => x.id === id) : null;
+    const opt = (map, cur, def) => Object.entries(map).map(([k, v]) => `<option value="${k}" ${(cur || def) === k ? 'selected' : ''}>${v}</option>`).join('');
+    document.getElementById('em-modal-box').innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface)"><div style="font-weight:700;font-size:16px">${e ? 'Edit Employee' : 'Add Employee'}</div><button onclick="emClose()" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button></div>
+      <div style="padding:22px;display:flex;flex-direction:column;gap:14px">
+        <div>${lbl('Full name *')}<input id="em-name" class="input" value="${esc(e?.full_name || '')}" placeholder="e.g. Maria Lopez" style="${inp}"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('Job title')}<input id="em-title" class="input" value="${esc(e?.job_title || '')}" placeholder="e.g. Baker" style="${inp}"></div>
+          <div style="min-width:0">${lbl('Department (optional)')}<input id="em-dept" class="input" value="${esc(e?.department || '')}" style="${inp}"></div>
+          <div style="min-width:0">${lbl('Email')}<input id="em-email" class="input" type="email" value="${esc(e?.email || '')}" style="${inp}"></div>
+          <div style="min-width:0">${lbl('Hire date')}<input id="em-hire" class="input" type="date" value="${esc(e?.hire_date || '')}" style="${inp}"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('Employment type')}<select id="em-type" class="input" style="${inp}">${opt(TYPE, e?.employment_type, 'FT')}</select></div>
+          <div style="min-width:0">${lbl('Status')}<select id="em-status" class="input" style="${inp}">${opt({ active: 'Current', inactive: 'Inactive (on leave)', terminated: 'Left the company' }, e?.status, 'active')}</select></div>
+          <div style="min-width:0">${lbl('Paid')}<select id="em-paytype" class="input" onchange="emPayType()" style="${inp}">${opt({ hourly: 'By the hour', salary: 'Salary' }, e?.pay_type, 'hourly')}</select></div>
+          <div style="min-width:0">${lbl('<span id="em-rate-label">Pay</span>')}<input id="em-rate" class="input" type="number" min="0" step="0.01" value="${e && parseFloat(e.pay_rate) ? parseFloat(e.pay_rate) : ''}" style="${inp}"></div>
+          <div style="min-width:0">${lbl('How often paid')}<select id="em-freq" class="input" style="${inp}">${opt(FREQ, e?.pay_frequency, 'bi-weekly')}</select></div>
+        </div>
+        <div style="font-size:12px;color:var(--muted);background:var(--bg);border-radius:8px;padding:8px 10px">🔒 Please do not type Social Security numbers or bank details here. Your accountant collects tax forms (W-4) separately and safely.</div>
+        <div id="em-err" style="color:var(--red);font-size:13px"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn btn-secondary" onclick="emClose()">Cancel</button><button class="btn btn-primary" id="em-save" onclick="emSave('${esc(id || '')}')">Save Employee</button></div>
+      </div>`;
+    document.getElementById('em-modal').style.display = 'flex'; emPayType();
+  };
+  window.emSave = async function (id) {
+    const err = document.getElementById('em-err'); err.textContent = '';
+    const name = document.getElementById('em-name').value.trim();
+    if (!name) { err.textContent = 'Please type the employee\'s name.'; return; }
+    const rate = parseFloat(document.getElementById('em-rate').value); const r = isNaN(rate) ? 0 : rate;
+    if (r < 0) { err.textContent = 'Pay cannot be negative.'; return; }
+    const payload = { client_id: clientId, full_name: name, job_title: document.getElementById('em-title').value.trim() || null, department: document.getElementById('em-dept').value.trim() || null,
+      email: document.getElementById('em-email').value.trim() || null, hire_date: document.getElementById('em-hire').value || null, employment_type: document.getElementById('em-type').value,
+      status: document.getElementById('em-status').value, pay_type: document.getElementById('em-paytype').value, pay_rate: r, pay_frequency: document.getElementById('em-freq').value };
+    document.getElementById('em-save').disabled = true;
+    const res = id ? await sb.from('employees').update(payload).eq('id', id) : await sb.from('employees').insert(payload);
+    if (res.error) { document.getElementById('em-save').disabled = false; err.textContent = res.error.message; return; }
+    emClose(); await load();
+  };
+  window.emDelete = async function (id) {
+    const e = all.find(x => x.id === id); if (!e) return;
+    if (!confirm(`Delete ${e.full_name}? If they left the company, choose Edit and set the status to "Left the company" instead, so payroll history stays intact.`)) return;
+    const { error } = await sb.from('employees').delete().eq('id', id);
+    if (error) { alert(/foreign key|violates/i.test(error.message) ? `${e.full_name} has payroll history and cannot be deleted. Use Edit and set the status to "Left the company".` : error.message); return; }
+    await load();
+  };
   await load();
 }
 
