@@ -7431,8 +7431,7 @@ async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) 
   btn.textContent = 'Saving…';
 
   // Look up current staff id
-  const { data: staffRow } = await sb.from('firm_staff')
-    .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
+  const staffRow = STATE.staffRow;
   const staffId = staffRow?.id || null;
 
   // Check if row exists already
@@ -7582,6 +7581,16 @@ function dlDocTypeChanged() {
 }
 
 async function taxCreateDelivery(taxReturnId, clientId) {
+  try { await taxCreateDeliveryInner(taxReturnId, clientId); }
+  catch (e) {
+    console.error('Upload failed', e);
+    const b = document.getElementById('dl-save'), er = document.getElementById('dl-error');
+    if (er) er.textContent = 'Upload failed: ' + (e && e.message ? e.message : e);
+    if (b) { b.disabled = false; b.textContent = 'Save as Draft'; }
+  }
+}
+
+async function taxCreateDeliveryInner(taxReturnId, clientId) {
   const btn = document.getElementById('dl-save');
   const errEl = document.getElementById('dl-error');
   errEl.textContent = '';
@@ -7603,8 +7612,7 @@ async function taxCreateDelivery(taxReturnId, clientId) {
 
   btn.disabled = true; btn.textContent = 'Uploading…';
 
-  const { data: staffRow } = await sb.from('firm_staff')
-    .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
+  const staffRow = STATE.staffRow;
   const { data: tr } = await sb.from('tax_returns')
     .select('tax_year').eq('id', taxReturnId).maybeSingle();
   const taxYear = tr?.tax_year;
@@ -7646,8 +7654,7 @@ async function openDeliveryFile(path) {
 async function taxPublishDelivery(deliveryId, taxReturnId, clientId) {
   if (!confirm('Publish this document? The client will be able to see it immediately.')) return;
 
-  const { data: staffRow } = await sb.from('firm_staff')
-    .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
+  const staffRow = STATE.staffRow;
   const staffId = staffRow?.id || null;
 
   const { error } = await sb.from('tax_deliveries').update({
