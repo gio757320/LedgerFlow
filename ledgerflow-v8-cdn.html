@@ -1934,8 +1934,14 @@ async function refreshUnreviewedCard() {
 //  INDIVIDUAL CLIENT PORTAL — shared helpers
 // ════════════════════════════════════════════════════════════
 // Shared upload handler for individual client doc uploads
-async function cpUploadDocs(files, clientId, progressEl, afterCb, docType) {
+async function cpUploadDocs(files, clientId, progressEl, afterCb, docType, itemId) {
   if (!files.length) return;
+  if (!itemId && docType === 'w2') {   // a W-2 uploaded anywhere also ticks the W-2 checklist item
+    const { data: w } = await sb.from('client_checklist_items').select('id').eq('client_id', clientId).eq('doc_type', 'w2').limit(1);
+    if (w && w[0]) itemId = w[0].id;
+  }
+  let itemTitle = '';
+  if (itemId) { const { data: it } = await sb.from('client_checklist_items').select('title').eq('id', itemId).limit(1); itemTitle = (it && it[0] && it[0].title) || ''; }
   if (progressEl) progressEl.innerHTML = `<div style="padding:8px 0;font-size:13px;color:#6b7a8f">Uploading ${files.length} file(s)…</div>`;
   let uploaded = 0, failed = 0;
   for (const file of files) {
@@ -1947,9 +1953,13 @@ async function cpUploadDocs(files, clientId, progressEl, afterCb, docType) {
       client_id: clientId, file_name: file.name, file_path: path,
       file_size: file.size, mime_type: file.type,
       uploaded_by: (await sb.auth.getUser()).data.user?.id,
-      ...(docType ? { doc_type: docType } : {})
+      ...(docType ? { doc_type: docType } : {}),
+      ...(itemId ? { checklist_item_id: itemId, note: itemTitle ? 'Checklist: ' + itemTitle : null } : {})
     });
     uploaded++;
+  }
+  if (itemId && uploaded) {
+    await sb.from('client_checklist_items').update({ status: 'uploaded', is_checked: true, checked_at: new Date().toISOString() }).eq('id', itemId);
   }
   if (progressEl) {
     progressEl.innerHTML = `<div style="padding:8px 0;font-size:13px;color:#2e9e6b">✓ ${uploaded} file(s) uploaded${failed ? ` · ${failed} failed` : ''}.</div>`;
@@ -2041,7 +2051,7 @@ async function renderClientPortalHome(container) {
       <!-- What we need from you -->
       <div style="margin-bottom:20px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">What we need from you</span>
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Documents we need from you</span>
           <span id="cp-checklist-badge" style="font-size:12px;color:#6b7a8f"></span>
         </div>
         <div id="cp-checklist-area" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
@@ -2148,7 +2158,7 @@ async function renderClientPortalHome(container) {
       </div>`;
     wrap.querySelectorAll('.cp-w2-input').forEach(inp => inp.addEventListener('change', async (e) => {
       const files = Array.from(e.target.files); e.target.value = '';
-      await cpUploadDocs(files, c.id, document.getElementById('cp-upload-progress'), async () => { await loadCpDocs(); await loadCpNext(); }, 'w2');
+      await cpUploadDocs(files, c.id, document.getElementById('cp-upload-progress'), async () => { await loadCpDocs(); await loadCpChecklist(); await loadCpNext(); }, 'w2');
     }));
   }
   window._cpReloadNext = loadCpNext;
@@ -2169,7 +2179,13 @@ async function renderClientPortalHome(container) {
     </div>`;
   }
 
-  // Load checklist
+  // Load checklist: grouped, with an upload button on every item
+  const CP_GROUPS = [
+    ['income', 'Income documents', 'Upload the forms you received', '#0f1f3d', '#1a3260'],
+    ['deductions', 'Deductions & credits', 'Upload what applies to you', '#1d6e49', '#24885a'],
+    ['filing', 'Filing & refunds', 'Records we need to prepare your return', '#24885a', '#2e9e6b'],
+    ['other', 'Other items', 'Added by your preparer', '#4a5a70', '#6b7a8f']
+  ];
   async function loadCpChecklist() {
     const areaEl = document.getElementById('cp-checklist-area');
     const badge = document.getElementById('cp-checklist-badge');
@@ -2184,7 +2200,8 @@ async function renderClientPortalHome(container) {
         .select('*').eq('portal_type', 'personal').eq('is_active', true).order('sort_order');
       if (tmpl && tmpl.length) {
         const rows = tmpl.map(t => ({
-          client_id: c.id, title: t.title, description: t.description, sort_order: t.sort_order
+          client_id: c.id, title: t.title, description: t.description, sort_order: t.sort_order,
+          group_key: t.group_key || null, doc_type: t.doc_type || null
         }));
         const { data: seeded } = await sb.from('client_checklist_items').insert(rows).select();
         items = seeded || [];
@@ -2196,41 +2213,77 @@ async function renderClientPortalHome(container) {
         <div style="font-size:28px;margin-bottom:8px">📋</div>
         Your tax preparer will add checklist items soon.
       </div>`;
+      areaEl.style.cssText = 'background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden';
       return;
     }
 
-    const done = items.filter(i => i.is_checked).length;
-    const pct = Math.round((done / items.length) * 100);
-    if (badge) badge.textContent = `${done} of ${items.length} complete`;
+    const { data: attached } = await sb.from('client_documents').select('id,file_name,file_path,checklist_item_id').eq('client_id', c.id).in('checklist_item_id', items.map(i => i.id));
+    const filesBy = {}; (attached || []).forEach(d => { (filesBy[d.checklist_item_id] = filesBy[d.checklist_item_id] || []).push(d); });
 
-    areaEl.innerHTML = `
-      <div style="padding:16px 20px 12px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-          <span style="font-size:12px;color:#6b7a8f">${done} of ${items.length} items gathered</span>
+    const isDone = i => i.status ? i.status !== 'open' : !!i.is_checked;
+    const done = items.filter(isDone).length;
+    const pct = Math.round((done / items.length) * 100);
+    if (badge) badge.textContent = `${done} of ${items.length} done`;
+    areaEl.style.cssText = 'background:none;border:0;overflow:visible';
+
+    const keyDates = taxYear ? `<div style="background:#fff;border:1px solid #e2e8ef;border-left:4px solid #c9963a;border-radius:12px;padding:14px 18px;margin-bottom:14px;display:flex;gap:10px 28px;flex-wrap:wrap;align-items:center">
+        <div style="font-size:13px;font-weight:700;color:#0f1f3d">Key dates</div>
+        <div style="font-size:13px;color:#1a2535"><b style="color:#c9963a">Apr 15, ${taxYear + 1}</b> &nbsp;Deadline to file</div>
+        <div style="font-size:13px;color:#1a2535"><b style="color:#c9963a">Oct 15, ${taxYear + 1}</b> &nbsp;Extension deadline</div>
+        <div style="font-size:11px;color:#6b7a8f;flex-basis:100%">Gather your documents early. Dates can move when they land on a weekend or holiday, and we will tell you if yours does.</div>
+      </div>` : '';
+
+    const btn = 'display:inline-flex;align-items:center;justify-content:center;background:#2e9e6b;color:#fff;border-radius:8px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap';
+    const rowHtml = (it, last) => {
+      const files = filesBy[it.id] || [];
+      const st = it.status || (it.is_checked ? 'done' : 'open');
+      const input = `<input type="file" class="cp-item-file" data-item-id="${esc(it.id)}" data-doc-type="${esc(it.doc_type || '')}" style="display:none" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.doc,.docx,.xls,.xlsx">`;
+      let right = '', extra = '';
+      if (st === 'open') right = `<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px"><label style="${btn}">⬆ Upload${input}</label><button onclick="cpItemNone('${esc(it.id)}')" style="background:none;border:0;color:#6b7a8f;font-size:12px;cursor:pointer;padding:0;text-decoration:underline">I don't have this</button></div>`;
+      else if (st === 'uploaded') right = `<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:#1f6b1f;white-space:nowrap">✓ ${files.length || 1} file${files.length === 1 ? '' : 's'} attached</div><label style="font-size:12px;color:#24885a;font-weight:600;cursor:pointer">Add more${input}</label></div>`;
+      else if (st === 'none') right = `<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:#6b7a8f;white-space:nowrap">Don't have / not needed</div><button onclick="cpItemUndo('${esc(it.id)}')" style="background:none;border:0;color:#24885a;font-size:12px;font-weight:600;cursor:pointer;padding:0">Undo</button></div>`;
+      else right = `<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:#1f6b1f;white-space:nowrap">✓ Done</div><button onclick="cpItemUndo('${esc(it.id)}')" style="background:none;border:0;color:#24885a;font-size:12px;font-weight:600;cursor:pointer;padding:0">Undo</button></div>`;
+      if (files.length) extra = `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px">${files.map(f => `<button onclick="openClientDoc('${esc(f.file_path)}')" style="background:none;border:0;padding:0;color:#24885a;font-size:12px;cursor:pointer;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📎 ${esc(f.file_name)}</button>`).join('')}</div>`;
+      return `<div style="display:flex;align-items:center;gap:14px;padding:14px 18px;flex-wrap:wrap;${last ? '' : 'border-bottom:1px solid #f0ede8;'}">
+        <div style="width:22px;height:22px;border-radius:6px;border:2px solid ${st === 'open' ? '#cdd5df' : '#2e9e6b'};background:${st === 'open' ? '#fff' : '#2e9e6b'};color:#fff;font-size:14px;line-height:18px;text-align:center;flex-shrink:0">${st === 'open' ? '' : (st === 'none' ? '–' : '✓')}</div>
+        <div style="flex:1;min-width:180px"><div style="font-weight:600;font-size:15px;color:#1a2535">${esc(it.title)}</div>${it.description ? `<div style="font-size:12px;color:#6b7a8f;margin-top:2px">${esc(it.description)}</div>` : ''}${extra}</div>${right}</div>`;
+    };
+
+    const groupsHtml = CP_GROUPS.map(([key, title, sub, c1, c2]) => {
+      const list = items.filter(i => (i.group_key || 'other') === key); if (!list.length) return '';
+      const gd = list.filter(isDone).length;
+      return `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden;margin-bottom:14px">
+        <div style="background:linear-gradient(135deg,${c1},${c2});color:#fff;padding:12px 18px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div><div style="font-size:16px;font-weight:700">${title}</div><div style="font-size:12px;opacity:.85">${sub}</div></div>
+          <div style="font-size:12px;font-weight:700;opacity:.95">${gd} of ${list.length} done</div></div>
+        ${list.map((it, i) => rowHtml(it, i === list.length - 1)).join('')}</div>`;
+    }).join('');
+
+    areaEl.innerHTML = `${keyDates}
+      <div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:14px 18px;margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+          <span style="font-size:13px;color:#1a2535;font-weight:600">${done} of ${items.length} items done</span>
           <span style="font-size:12px;font-weight:700;color:${pct===100?'#2e9e6b':'#c9963a'}">${pct}%</span>
         </div>
         <div style="height:5px;background:#f0ede8;border-radius:3px;overflow:hidden">
           <div style="height:100%;width:${pct}%;background:${pct===100?'#2e9e6b':'#c9963a'};border-radius:3px;transition:width .4s"></div>
         </div>
-      </div>
-      ${items.map((it, idx) => `
-        <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 20px;${idx < items.length-1 ? 'border-bottom:1px solid #f0ede8' : ''};${it.is_checked ? 'opacity:.6' : ''}">
-          <input type="checkbox" data-item-id="${esc(it.id)}" ${it.is_checked ? 'checked' : ''}
-            style="width:18px;height:18px;margin-top:2px;cursor:pointer;accent-color:#24885a;flex-shrink:0"
-            onchange="cpToggleChecklist(this)">
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:600;font-size:14px;color:#1a2535;${it.is_checked ? 'text-decoration:line-through;color:#6b7a8f' : ''}">${esc(it.title)}</div>
-            ${it.description ? `<div style="font-size:12px;color:#6b7a8f;margin-top:3px">${esc(it.description)}</div>` : ''}
-            ${it.is_checked && it.checked_at ? `<div style="font-size:11px;color:#2e9e6b;margin-top:4px;font-weight:600">✓ Done ${new Date(it.checked_at).toLocaleDateString()}</div>` : ''}
-          </div>
-        </div>`).join('')}`;
+        <div style="font-size:12px;color:#6b7a8f;margin-top:8px">Tap <b>Upload</b> next to each item to attach your file. If you do not have it, tap "I don't have this". Please do not upload Social Security or bank account numbers by message; we will ask for them securely.</div>
+      </div>${groupsHtml}`;
 
-    window.cpToggleChecklist = async function(cb) {
-      cb.disabled = true;
-      await sb.from('client_checklist_items').update({
-        is_checked: cb.checked,
-        checked_at: cb.checked ? new Date().toISOString() : null
-      }).eq('id', cb.dataset.itemId);
+    areaEl.querySelectorAll('.cp-item-file').forEach(inp => inp.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files); const itemId = e.target.dataset.itemId, dt = e.target.dataset.docType || 'general'; e.target.value = '';
+      await cpUploadDocs(files, c.id, document.getElementById('cp-upload-progress'), async () => { await loadCpChecklist(); await loadCpDocs(); await loadCpNext(); showToast('✓ File attached', 'green'); }, dt, itemId);
+    }));
+
+    window.cpItemNone = async function (id) {
+      await sb.from('client_checklist_items').update({ status: 'none', is_checked: true, checked_at: new Date().toISOString() }).eq('id', id);
+      await loadCpChecklist();
+    };
+    window.cpItemUndo = async function (id) {
+      const { data: f } = await sb.from('client_documents').select('id').eq('client_id', c.id).eq('checklist_item_id', id).limit(1);
+      const has = !!(f && f.length);
+      await sb.from('client_checklist_items').update({ status: has ? 'uploaded' : 'open', is_checked: has, checked_at: has ? new Date().toISOString() : null }).eq('id', id);
       await loadCpChecklist();
     };
   }
@@ -10027,6 +10080,10 @@ async function renderChecklistTemplates(container) {
             <input id="ctl-desc" class="input" placeholder="e.g. All W-2s from employers for the tax year">
           </div>
           <div>
+            <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Group (individual portal)</label>
+            <select id="ctl-group" class="input"><option value="">No group (shown under Other items)</option><option value="income">Income documents</option><option value="deductions">Deductions &amp; credits</option><option value="filing">Filing &amp; refunds</option></select>
+          </div>
+          <div>
             <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Sort Order</label>
             <input id="ctl-sort" class="input" type="number" value="0" min="0">
           </div>
@@ -10060,6 +10117,7 @@ async function renderChecklistTemplates(container) {
         <div style="flex:1">
           <div style="font-weight:600;font-size:14px;${!it.is_active ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(it.title)}</div>
           ${it.description ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(it.description)}</div>` : ''}
+          ${it.group_key ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Group: ${{income:'Income documents',deductions:'Deductions & credits',filing:'Filing & refunds',other:'Other'}[it.group_key] || esc(it.group_key)}</div>` : ''}
           ${!it.is_active ? `<div style="font-size:11px;color:var(--red);font-weight:600;margin-top:2px">Inactive</div>` : ''}
         </div>
         <div style="display:flex;gap:6px">
@@ -10094,6 +10152,7 @@ async function renderChecklistTemplates(container) {
     document.getElementById('ctl-title').value = '';
     document.getElementById('ctl-desc').value = '';
     document.getElementById('ctl-sort').value = '0';
+    document.getElementById('ctl-group').value = '';
     document.getElementById('ctl-active').checked = true;
     document.getElementById('ctl-modal-error').textContent = '';
     document.getElementById('ctl-modal-title').textContent = `Add Item — ${type === 'personal' ? 'Individual / Tax' : 'Business'} Portal`;
@@ -10107,6 +10166,7 @@ async function renderChecklistTemplates(container) {
     document.getElementById('ctl-title').value = it.title;
     document.getElementById('ctl-desc').value = it.description || '';
     document.getElementById('ctl-sort').value = it.sort_order;
+    document.getElementById('ctl-group').value = it.group_key || '';
     document.getElementById('ctl-active').checked = it.is_active;
     document.getElementById('ctl-modal-error').textContent = '';
     document.getElementById('ctl-modal-title').textContent = 'Edit Checklist Item';
@@ -10126,7 +10186,7 @@ async function renderChecklistTemplates(container) {
     const isActive = document.getElementById('ctl-active').checked;
     const errEl = document.getElementById('ctl-modal-error');
     if (!title) { errEl.textContent = 'Title is required.'; return; }
-    const payload = { portal_type: portalType, title, description, sort_order: sortOrder, is_active: isActive };
+    const payload = { portal_type: portalType, title, description, sort_order: sortOrder, is_active: isActive, group_key: document.getElementById('ctl-group').value || null };
     let err;
     if (id) {
       const { error } = await sb.from('checklist_templates').update(payload).eq('id', id);
@@ -14043,10 +14103,10 @@ async function saveNewClient() {
   await sb.from('clients').update({ client_type: clientType }).eq('id', newClient.id);
   btn.textContent = 'Seeding checklist…';
   const { data: tmplItems } = await sb.from('checklist_templates')
-    .select('title,description,sort_order').eq('portal_type', clientType).eq('is_active', true).order('sort_order');
+    .select('title,description,sort_order,group_key,doc_type').eq('portal_type', clientType).eq('is_active', true).order('sort_order');
   if (tmplItems?.length) {
     await sb.from('client_checklist_items').insert(
-      tmplItems.map(t => ({ client_id: newClient.id, title: t.title, description: t.description, sort_order: t.sort_order }))
+      tmplItems.map(t => ({ client_id: newClient.id, title: t.title, description: t.description, sort_order: t.sort_order, group_key: t.group_key || null, doc_type: t.doc_type || null }))
     );
   }
 
