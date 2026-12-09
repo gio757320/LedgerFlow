@@ -22,6 +22,10 @@
   --text:   #1a2535;
   --muted:  #6b7a8f;
   --sidebar-w: 220px;
+  --heading:  #0f1f3d;   /* section headings (readable in both themes) */
+  --chip-bg:  #dfe7f5;   /* form-type chip */
+  --chip-fg:  #0f1f3d;
+  --label-fg: #4a5a70;   /* small field labels such as "Engagement stage" */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -31,6 +35,10 @@
     --border: #2a3344;
     --text:   #e2e8f0;
     --muted:  #8899aa;
+    --heading:  #e8eef7;
+    --chip-bg:  #26385c;
+    --chip-fg:  #e8eef7;
+    --label-fg: #aebccd;
     color-scheme: dark;
   }
 }
@@ -40,8 +48,16 @@
   --border: #2a3344;
   --text:   #e2e8f0;
   --muted:  #8899aa;
+  --heading:  #e8eef7;
+  --chip-bg:  #26385c;
+  --chip-fg:  #e8eef7;
+  --label-fg: #aebccd;
   color-scheme: dark;
 }
+.form-chip { background: var(--chip-bg); color: var(--chip-fg); font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 5px; font-family: monospace; }
+.card-heading { font-weight: 600; font-size: 13px; color: var(--heading); }
+.field-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--label-fg); }
+.stage-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ── Reset / base ────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -934,9 +950,17 @@ async function onSignedIn(user) {
     populateClientSelect();
   } else {
     // Client portal: look up this user's client record
-    const {
+    let {
       data: clientRow
     } = await sb.from('clients').select('*').eq('auth_user_id', user.id).maybeSingle();
+    if (!clientRow) {
+      // Not the primary login: maybe a partner/member of an entity
+      const { data: mem } = await sb.from('client_members').select('client_id').eq('auth_user_id', user.id).limit(1).maybeSingle();
+      if (mem) {
+        const { data: viaMember } = await sb.from('clients').select('*').eq('id', mem.client_id).maybeSingle();
+        clientRow = viaMember || null;
+      }
+    }
     STATE.clientRow = clientRow || null;
     STATE.selectedClientId = (clientRow === null || clientRow === void 0 ? void 0 : clientRow.id) || null;
   }
@@ -6526,36 +6550,37 @@ async function renderTax(container) {
         .order('created_at', { ascending: false });
 
       if (pubDocs && pubDocs.length) {
-        const docRows = pubDocs.map(d => {
-          const typeBadge =
-            d.doc_type === 'k1_packet'  ? '<span class="badge badge-blue" style="font-size:10px">K-1</span>'        :
-            d.doc_type === 'state_copy' ? '<span class="badge badge-grey" style="font-size:10px">State</span>'      :
-                                          '<span class="badge badge-green" style="font-size:10px">Client Copy</span>';
-          const pubDate = d.published_at
-            ? new Date(d.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-            : '';
-          return `
-            <div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
-              <span style="font-size:22px">📄</span>
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:600;font-size:13px">${esc(d.label)}</div>
-                <div style="font-size:11px;color:var(--muted);margin-top:2px">
-                  Tax Year ${d.tax_year} · ${typeBadge}
-                  ${d.recipient_label ? ' · ' + esc(d.recipient_label) : ''}
-                  ${pubDate ? ' · Available ' + pubDate : ''}
+        const entityName = esc(STATE.clientRow?.full_name || '');
+        const byYear = {};
+        pubDocs.forEach(d => { (byYear[d.tax_year] = byYear[d.tax_year] || []).push(d); });
+        const years = Object.keys(byYear).sort((x, y) => y - x);
+        const sections = years.map(y => {
+          const rows = byYear[y].map(d => {
+            const typeBadge =
+              d.doc_type === 'k1_packet'  ? '<span class="badge badge-blue" style="font-size:10px">K-1</span>'   :
+              d.doc_type === 'state_copy' ? '<span class="badge badge-grey" style="font-size:10px">State</span>' :
+                                            '<span class="badge badge-green" style="font-size:10px">Client Copy</span>';
+            const pubDate = d.published_at
+              ? new Date(d.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+            return `
+              <div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
+                <span style="font-size:22px">📄</span>
+                <div style="flex:1;min-width:0">
+                  <div style="font-weight:600;font-size:13px">${esc(d.label)}</div>
+                  <div style="font-size:11px;color:var(--label-fg);margin-top:2px">
+                    ${typeBadge}${d.doc_type === 'k1_packet' && d.recipient_label ? ' · For ' + esc(d.recipient_label) : ''}${pubDate ? ' · Available ' + pubDate : ''}
+                  </div>
                 </div>
-              </div>
-              <button class="btn btn-primary" style="font-size:11px;padding:5px 12px;white-space:nowrap"
-                onclick="showToast('In production, this would open a signed download URL for the PDF.', 'info')">
-                ⬇ Download
-              </button>
-            </div>`;
+                <button class="btn btn-primary" style="font-size:11px;padding:5px 12px;white-space:nowrap"
+                  onclick="openDeliveryFile('${esc(d.storage_path)}')">⬇ Open PDF</button>
+              </div>`;
+          }).join('');
+          return `<div style="margin-top:14px"><div class="card-heading" style="font-size:14px">${entityName} — Tax Year ${esc(y)}</div>${rows}</div>`;
         }).join('');
         deliveriesHtml = `
           <div class="card" style="margin-top:20px">
-            <div style="font-weight:700;font-size:15px;margin-bottom:4px">📬 Documents from Your Preparer</div>
-            <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Your signed copies and K-1 packets — ready to download.</div>
-            ${docRows}
+            <div style="font-weight:700;font-size:15px;color:var(--heading)">📬 Documents from Your Preparer</div>
+            ${sections}
           </div>`;
       }
     }
@@ -6651,9 +6676,12 @@ async function renderTax(container) {
             <div style="flex:1;min-width:0">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
                 <span style="font-size:18px">🏢</span>
-                <span style="font-weight:700;font-size:16px">${esc(selectedClientName())}</span>
+                <span style="font-weight:700;font-size:16px;color:var(--heading)">${esc(selectedClientName())}</span>
+                <span class="form-chip">Form 1065</span>
+              </div>
+              <div class="stage-row" style="margin-bottom:8px" title="Where our work on this return stands. Each jurisdiction's IRS/state filing status is tracked separately under Filing &amp; Delivery.">
+                <span class="field-label">Engagement stage</span>
                 ${statusBadge}
-                <span style="background:rgba(var(--navy-rgb,13,42,78),0.08);color:var(--navy);font-size:11px;font-weight:700;padding:3px 8px;border-radius:5px;font-family:monospace">Form 1065</span>
               </div>
               <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:13px;color:var(--muted)">
                 <span>📅 <strong>Tax Year:</strong> ${r.tax_year}</span>
@@ -6673,7 +6701,7 @@ async function renderTax(container) {
           <!-- Package version history -->
           ${returnPkgs.length > 0 ? `
           <div style="margin-top:18px">
-            <div style="font-weight:600;font-size:13px;margin-bottom:10px;color:var(--navy)">
+            <div class="card-heading" style="margin-bottom:10px">
               📦 Preparer Workpapers — TaxSlayer Pro Desktop Premium
             </div>
             <div style="overflow-x:auto">
@@ -6697,10 +6725,10 @@ async function renderTax(container) {
           <div style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px">
             <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none"
               onclick="toggleFilingSection('filing-${r.id}')">
-              <div style="font-weight:600;font-size:13px;color:var(--navy)">
+              <div class="card-heading">
                 📬 Filing &amp; Delivery
               </div>
-              <span id="filing-toggle-${r.id}" style="font-size:12px;color:var(--muted)">▼ Show</span>
+              <span id="filing-toggle-${r.id}" style="font-size:12px;color:var(--label-fg)">▼ Show</span>
             </div>
             <div id="filing-${r.id}" style="display:none;margin-top:12px">
               <div id="filing-content-${r.id}">
@@ -7219,7 +7247,10 @@ async function renderFilingDelivery(taxReturnId, clientId, container) {
     const recipientLabel = d.recipient_label
       ? `<span style="font-size:11px;color:var(--muted)">${esc(d.recipient_label)}</span>`
       : '<span style="font-size:11px;color:var(--muted)">All partners</span>';
-    const publishBtn = d.status === 'draft'
+    const openBtn = d.storage_path
+      ? `<button class="btn" style="font-size:11px;padding:3px 9px;margin-right:4px"
+           onclick="openDeliveryFile('${esc(d.storage_path)}')">📄 Open</button>` : '';
+    const publishBtn = openBtn + (d.status === 'draft'
       ? `<button class="btn btn-primary" style="font-size:11px;padding:3px 9px"
            onclick="taxPublishDelivery('${d.id}','${taxReturnId}','${clientId}')">
            ✅ Publish
@@ -7229,7 +7260,7 @@ async function renderFilingDelivery(taxReturnId, clientId, container) {
              onclick="taxRevokeDelivery('${d.id}','${taxReturnId}','${clientId}')">
              ↩ Revoke
            </button>`
-        : '';
+        : '');
     return `
       <tr>
         <td style="font-weight:600">${esc(d.label)}</td>
@@ -7245,7 +7276,10 @@ async function renderFilingDelivery(taxReturnId, clientId, container) {
     <!-- Filing Status Panel -->
     <div style="margin-bottom:18px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Filing Status</div>
+        <div>
+          <div class="field-label">Filing status by jurisdiction</div>
+          <div style="font-size:11px;color:var(--label-fg);margin-top:2px">Federal and each state are tracked separately from the engagement stage above.</div>
+        </div>
         <button class="btn" style="font-size:11px;padding:3px 10px"
           onclick="openFilingStatusModal('${taxReturnId}','${clientId}','','not_filed','','','')">
           ➕ Add Jurisdiction
@@ -7271,7 +7305,7 @@ async function renderFilingDelivery(taxReturnId, clientId, container) {
     <!-- Client Deliveries Panel -->
     <div style="border-top:1px solid var(--border);padding-top:14px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Client Deliveries</div>
+        <div class="field-label">Client deliveries</div>
         <button class="btn" style="font-size:11px;padding:3px 10px"
           onclick="openDeliveryUploadModal('${taxReturnId}','${clientId}')">
           ⬆ Upload Document
@@ -7431,9 +7465,9 @@ async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) 
     ack_date: ackDate || null,
     ack_reference: ackRef || null,
     rejection_reason: rejReason || null,
-    reopened_task_id: taskId,
     updated_by: staffId
   };
+  if (taskId) payload.reopened_task_id = taskId;
 
   // Fetch tax_year for new rows
   if (!existing) {
@@ -7472,8 +7506,12 @@ async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) 
 }
 
 // ── DELIVERY UPLOAD MODAL ────────────────────────────────────────────────
-function openDeliveryUploadModal(taxReturnId, clientId) {
+async function openDeliveryUploadModal(taxReturnId, clientId) {
   closeModal('delivery-upload-backdrop');
+  const { data: members } = await sb.from('client_members')
+    .select('auth_user_id,display_name').eq('client_id', clientId).order('display_name');
+  const memberOpts = (members || []).map(m =>
+    `<option value="${esc(m.auth_user_id)}" data-name="${esc(m.display_name)}">${esc(m.display_name)}</option>`).join('');
   const bd = document.createElement('div');
   bd.id = 'delivery-upload-backdrop';
   bd.className = 'modal-backdrop';
@@ -7486,30 +7524,35 @@ function openDeliveryUploadModal(taxReturnId, clientId) {
       </div>
       <div class="modal-body">
         <div class="form-group">
+          <label>PDF file * <span style="color:var(--muted)">(max 10 MB)</span></label>
+          <input type="file" id="dl-file" accept="application/pdf,.pdf">
+        </div>
+        <div class="form-group">
           <label>Document Label *</label>
           <input type="text" id="dl-label" placeholder="e.g. 2025 Form 1065 — Client Copy">
         </div>
         <div class="form-group">
           <label>Document Type *</label>
           <select id="dl-doctype" onchange="dlDocTypeChanged()">
-            <option value="client_copy">Client Copy (all partners)</option>
-            <option value="k1_packet">K-1 Packet (individual partner)</option>
+            <option value="client_copy">Client Copy</option>
+            <option value="k1_packet">K-1 (one partner only)</option>
             <option value="state_copy">State Copy</option>
             <option value="other">Other</option>
           </select>
         </div>
-        <div id="dl-recipient-row" style="display:none">
-          <div class="form-group">
-            <label>Recipient Label</label>
-            <input type="text" id="dl-recipient-label" placeholder="e.g. Sofia Medina – 60% partner">
+        <div class="form-group">
+          <label id="dl-recipient-label-text">Who can open it</label>
+          <select id="dl-recipient">
+            <option value="">Everyone with access to this entity</option>
+            ${memberOpts}
+          </select>
+          <div id="dl-recipient-hint" style="font-size:11px;color:var(--label-fg);margin-top:4px">
+            Saved as a draft. Nobody outside the firm can see it until you select Publish.
           </div>
         </div>
         <div class="form-group">
           <label>Notes <span style="color:var(--muted)">(optional)</span></label>
           <input type="text" id="dl-notes" placeholder="e.g. Final signed copy">
-        </div>
-        <div style="background:rgba(var(--gold-rgb,218,165,32),.1);border:1px solid rgba(218,165,32,.3);border-radius:6px;padding:10px;font-size:12px;color:var(--muted)">
-          📎 In production, the PDF file would be uploaded to private storage here. For this demo, a sample delivery record is created with a placeholder path.
         </div>
         <div class="modal-error" id="dl-error"></div>
       </div>
@@ -7526,8 +7569,16 @@ function openDeliveryUploadModal(taxReturnId, clientId) {
 
 function dlDocTypeChanged() {
   const t = document.getElementById('dl-doctype').value;
-  document.getElementById('dl-recipient-row').style.display =
-    t === 'k1_packet' ? '' : 'none';
+  const sel = document.getElementById('dl-recipient');
+  const first = sel.options[0];
+  if (t === 'k1_packet') {
+    first.textContent = '— Choose the partner who receives this K-1 —';
+    first.disabled = true;
+    if (sel.value === '') sel.selectedIndex = sel.options.length > 1 ? 1 : 0;
+  } else {
+    first.textContent = 'Everyone with access to this entity';
+    first.disabled = false;
+  }
 }
 
 async function taxCreateDelivery(taxReturnId, clientId) {
@@ -7535,47 +7586,61 @@ async function taxCreateDelivery(taxReturnId, clientId) {
   const errEl = document.getElementById('dl-error');
   errEl.textContent = '';
 
-  const label         = document.getElementById('dl-label').value.trim();
-  const docType       = document.getElementById('dl-doctype').value;
-  const recipientLabel = document.getElementById('dl-recipient-label')?.value.trim() || null;
-  const notes         = document.getElementById('dl-notes').value.trim() || null;
+  const file = document.getElementById('dl-file').files[0];
+  const label = document.getElementById('dl-label').value.trim();
+  const docType = document.getElementById('dl-doctype').value;
+  const recSel = document.getElementById('dl-recipient');
+  const recipientId = recSel.value || null;
+  const recipientName = recipientId ? recSel.selectedOptions[0].dataset.name : 'Everyone with access';
+  const notes = document.getElementById('dl-notes').value.trim() || null;
 
+  if (!file) { errEl.textContent = 'Choose a PDF file.'; return; }
   if (!label) { errEl.textContent = 'Label is required.'; return; }
+  if (docType === 'k1_packet' && !recipientId) { errEl.textContent = 'A K-1 must be assigned to one partner.'; return; }
+  if (file.size > 10 * 1024 * 1024) { errEl.textContent = 'File is larger than 10 MB.'; return; }
+  const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  if (String.fromCharCode(...head) !== '%PDF-') { errEl.textContent = 'That file is not a real PDF.'; return; }
 
-  btn.disabled = true; btn.textContent = 'Saving…';
+  btn.disabled = true; btn.textContent = 'Uploading…';
 
   const { data: staffRow } = await sb.from('firm_staff')
     .select('id').eq('auth_user_id', STATE.session.user.id).maybeSingle();
-  const staffId = staffRow?.id || null;
-
   const { data: tr } = await sb.from('tax_returns')
     .select('tax_year').eq('id', taxReturnId).maybeSingle();
+  const taxYear = tr?.tax_year;
+  if (!taxYear) { errEl.textContent = 'Could not read the tax year.'; btn.disabled = false; btn.textContent = 'Save as Draft'; return; }
 
+  const id = crypto.randomUUID();
+  const path = `${clientId}/${taxYear}/${id}.pdf`;
+  const { error: upErr } = await sb.storage.from('tax-deliveries')
+    .upload(path, file, { contentType: 'application/pdf', upsert: false });
+  if (upErr) { errEl.textContent = upErr.message; btn.disabled = false; btn.textContent = 'Save as Draft'; return; }
+
+  const safeName = file.name.replace(/[^\w.\- ]+/g, '_').slice(0, 120);
   const { error } = await sb.from('tax_deliveries').insert({
-    tax_return_id: taxReturnId,
-    client_id: clientId,
-    tax_year: tr?.tax_year || new Date().getFullYear(),
-    form: 'Form 1065',
-    doc_type: docType,
-    label,
-    storage_path: `demo/${clientId}/${taxReturnId}/${Date.now()}-demo.pdf`,
-    file_name: `${label.replace(/\s+/g,'-')}-demo.pdf`,
-    file_size_bytes: 0,
-    status: 'draft',
-    recipient_label: recipientLabel || null,
-    notes,
-    created_by: staffId
+    id, tax_return_id: taxReturnId, client_id: clientId, tax_year: taxYear,
+    form: 'Form 1065', doc_type: docType, label,
+    storage_path: path, file_name: safeName, file_size_bytes: file.size,
+    status: 'draft', recipient_user_id: recipientId, recipient_label: recipientName,
+    notes, created_by: staffRow?.id || null
   });
 
-  btn.disabled = false; btn.textContent = 'Save as Draft';
-
-  if (error) { errEl.textContent = error.message; return; }
+  if (error) {
+    await sb.storage.from('tax-deliveries').remove([path]).catch(() => {});
+    errEl.textContent = error.message; btn.disabled = false; btn.textContent = 'Save as Draft'; return;
+  }
 
   closeModal('delivery-upload-backdrop');
-  showToast('Document saved as draft.', 'success');
-
+  showToast('Saved as draft — not visible to clients until published.', 'success');
   const contentEl = document.getElementById('filing-content-' + taxReturnId);
   if (contentEl) { contentEl.dataset.loaded = '0'; renderFilingDelivery(taxReturnId, clientId, contentEl); }
+}
+
+// Opens a delivery PDF through a short-lived signed link (works for staff and for permitted recipients only)
+async function openDeliveryFile(path) {
+  const { data, error } = await sb.storage.from('tax-deliveries').createSignedUrl(path, 300);
+  if (error || !data?.signedUrl) { showToast('You do not have access to this file.', 'error'); return; }
+  window.open(data.signedUrl, '_blank', 'noopener');
 }
 
 async function taxPublishDelivery(deliveryId, taxReturnId, clientId) {
