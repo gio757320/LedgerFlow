@@ -554,6 +554,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="bizitems" id="nav-items-btn">
           <span class="icon">📦</span> Items and Inventory
         </button>
+        <button class="nav-item" data-screen="biztaxes" id="nav-biztaxes-btn">
+          <span class="icon">🧮</span> Sales Tax
+        </button>
         <button class="nav-item" data-screen="income" id="nav-income-btn">
           <span class="icon">💰</span> Income
         </button>
@@ -1193,7 +1196,7 @@ function showApp() {
   document.getElementById('nav-accounts-btn').hidden = !STATE.isStaff;
   document.getElementById('nav-invoices-btn').hidden = STATE.isStaff;
   // Staff reach Customers/Vendors for the selected client (hidden until a client is picked)
-  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
+  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
   document.getElementById('nav-income-btn').hidden = false; // visible to both staff and clients
   // nav-accounts-btn is always visible (chart of accounts — shared screen)
 
@@ -1253,6 +1256,8 @@ function showApp() {
     if (vendorsBtn) vendorsBtn.hidden = !isBusiness;
     const itemsBtn = document.getElementById('nav-items-btn');
     if (itemsBtn) itemsBtn.hidden = !isBusiness;
+    const salesTaxBtn = document.getElementById('nav-biztaxes-btn');
+    if (salesTaxBtn) salesTaxBtn.hidden = !isBusiness;
     const incomeBtn = document.getElementById('nav-income-btn');
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
     const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
@@ -1307,7 +1312,7 @@ function showApp() {
 
     // Partners / extra logins only see documents shared with them
     if (STATE.isMember) {
-      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
+      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
         .forEach(id => { const b = document.getElementById(id); if (b) b.hidden = true; });
       if (!isBusiness && cpTaxBtn) cpTaxBtn.hidden = false;
     }
@@ -1484,7 +1489,10 @@ function renderScreen(screen) {
     case 'bizitems':
       renderItems(container);
       break;
-    case 'bizbank': case 'biztransactions': case 'bizemployees': case 'biztaxes':
+    case 'biztaxes':
+      renderTaxes(container);
+      break;
+    case 'bizbank': case 'biztransactions': case 'bizemployees':
       renderBizComingSoon(container, screen);
       break;
     default:
@@ -2804,7 +2812,6 @@ const BIZ_SOON = {
   bizbank: { icon: '🏦', title: 'Bank and Credit Cards', text: 'Connect or import your bank and credit card activity, see balances, and match each line to an expense or deposit.', next: [] },
   biztransactions: { icon: '🔁', title: 'Transactions', text: 'One list of all your money in and out: bank, credit card, invoices and bills, with search and filters.', next: [['Open income entries', 'income'], ['Open expenses', 'expenses']] },
   bizemployees: { icon: '🧑‍💼', title: 'Employees', text: 'Basic employee information for your business: name, role, pay type and hire date.', next: [] },
-  biztaxes: { icon: '🧮', title: 'Taxes', text: 'Sales tax and related taxes by location: rates, tax collected, and what is due each period.', next: [] }
 };
 function renderBizComingSoon(container, key) {
   const d = BIZ_SOON[key];
@@ -3020,7 +3027,7 @@ async function renderClientPortalDashboard(container) {
   };
 
   renderBizCharts(c);
-  bizLoadPeople(c.id); bizLoadItems(c.id);
+  bizLoadPeople(c.id); bizLoadItems(c.id); bizLoadTaxLocs(c.id);
 
   // ── Needs attention state ──
   let _needsAttentionItems = [];
@@ -3303,6 +3310,7 @@ async function renderClientPortalDashboard(container) {
           </div>
           <button type="button" onclick="addInvoiceItem()" class="btn btn-secondary" style="font-size:12px;padding:4px 12px;margin-top:4px">+ Add Item</button>
         </div>
+        ${bizTaxLocSelectHtml('inv', inv?.tax_location_id)}
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end">
           <div>
             <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Tax Rate (%)</label>
@@ -3407,6 +3415,7 @@ async function renderClientPortalDashboard(container) {
       invoice_number: document.getElementById('inv-number')?.value.trim() || `INV-${Date.now()}`,
       customer_name: customer,
       customer_id: who.id,
+      tax_location_id: document.getElementById('inv-taxloc')?.value || null,
       customer_email: document.getElementById('inv-email')?.value.trim() || null,
       issue_date: document.getElementById('inv-issue-date')?.value || new Date().toISOString().slice(0,10),
       due_date: document.getElementById('inv-due-date')?.value || null,
@@ -5003,7 +5012,7 @@ function updateClientDropdown() {
   if (STATE.isStaff) {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
-    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
   }
 
   const want = STATE.selectedClientId || '';
@@ -5103,7 +5112,7 @@ async function renderAccounts(container) {
 async function renderExpenses(container) {
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
-  bizLoadPeople(clientId); bizLoadItems(clientId);
+  bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
 
   const addBtn = STATE.isStaff
     ? `<button class="btn btn-secondary" onclick="openExpenseModal()">+ Add Expense</button>`
@@ -6146,6 +6155,270 @@ async function renderItems(container) {
   await load();
 }
 
+// ════════════════════════════════════════════════════════════
+//  TAXES (sales tax and related taxes per location): tax_locations + tax_payments; invoices carry tax_location_id
+// ════════════════════════════════════════════════════════════
+window._bizTaxLocs = [];
+async function bizLoadTaxLocs(clientId) {
+  if (!clientId) return;
+  const { data } = await sb.from('tax_locations').select('id,name,state,rate,active').eq('client_id', clientId).eq('active', true).order('name');
+  window._bizTaxLocs = data || [];
+}
+function bizTaxLocSelectHtml(prefix, selectedId) {
+  const list = window._bizTaxLocs || [];
+  if (!list.length && !selectedId) return '';
+  const opts = list.map(l => `<option value="${esc(l.id)}" ${l.id === selectedId ? 'selected' : ''}>${esc(l.name)} — ${parseFloat(l.rate)}%</option>`).join('');
+  const missing = selectedId && !list.some(l => l.id === selectedId) ? `<option value="${esc(selectedId)}" selected>(location no longer active)</option>` : '';
+  return `<div style="margin-bottom:12px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Tax location</label>
+    <select id="${prefix}-taxloc" class="input" onchange="bizTaxLocPicked('${prefix}')"><option value="">— No location (type the rate yourself) —</option>${opts}${missing}</select></div>`;
+}
+window.bizTaxLocPicked = function (prefix) {
+  const sel = document.getElementById(prefix + '-taxloc'); if (!sel) return;
+  const l = (window._bizTaxLocs || []).find(x => x.id === sel.value);
+  if (!l) return;
+  const inp = document.getElementById(prefix === 'ci' ? 'ci-tax' : 'inv-tax-rate');
+  if (inp) inp.value = parseFloat(l.rate);
+  if (prefix === 'ci') recalcCIInvoice(); else if (typeof recalcInvoice === 'function') recalcInvoice();
+};
+
+function taxPeriods(freq, now) {
+  const pad = n => String(n).padStart(2, '0');
+  const last = (y, m) => new Date(y, m + 1, 0).getDate();
+  const out = [];
+  const y0 = now.getFullYear(), m0 = now.getMonth();
+  if (freq === 'annual') {
+    for (let k = 0; k < 3; k++) { const y = y0 - k; out.push({ start: `${y}-01-01`, end: `${y}-12-31`, label: String(y) }); }
+  } else if (freq === 'quarterly') {
+    let q = Math.floor(m0 / 3), y = y0;
+    for (let k = 0; k < 4; k++) {
+      const sm = q * 3, em = sm + 2;
+      out.push({ start: `${y}-${pad(sm + 1)}-01`, end: `${y}-${pad(em + 1)}-${last(y, em)}`, label: `Q${q + 1} ${y}` });
+      q--; if (q < 0) { q = 3; y--; }
+    }
+  } else {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let m = m0, y = y0;
+    for (let k = 0; k < 6; k++) {
+      out.push({ start: `${y}-${pad(m + 1)}-01`, end: `${y}-${pad(m + 1)}-${last(y, m)}`, label: `${names[m]} ${y}` });
+      m--; if (m < 0) { m = 11; y--; }
+    }
+  }
+  return out;
+}
+function taxDueDate(periodEnd, dueDay) {
+  const [y, m] = periodEnd.split('-').map(Number);   // m is 1-based month of period end -> due next month
+  const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+  return `${ny}-${String(nm).padStart(2, '0')}-${String(dueDay).padStart(2, '0')}`;
+}
+
+async function renderTaxes(container) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  if (!clientId) { container.innerHTML = pageShell('Taxes', '', '', `<div class="empty"><div class="empty-icon">🧮</div>No client selected.</div>`); return; }
+  container.innerHTML = pageShell('Taxes', STATE.isStaff ? selectedClientName() : 'Sales tax and related taxes for each of your locations. Pick a location on an invoice and the tax is added for you.', '', `
+    <div id="tx-summary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      <div style="font-size:12px;color:var(--muted);flex:1;min-width:200px">Amounts come from your invoices marked Sent or Paid. This is a tracking tool, not a filed tax return.</div>
+      <button class="btn btn-primary" onclick="txOpenLoc()">+ Add Location</button>
+    </div>
+    <div id="tx-list"><span class="spinner"></span></div>
+    <div id="tx-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;align-items:center;justify-content:center;padding:16px">
+      <div style="background:var(--surface);border-radius:12px;width:100%;max-width:560px;max-height:90vh;overflow-y:auto" id="tx-modal-box"></div>
+    </div>`);
+  const money = n => bizMoney(parseFloat(n || 0));
+  const nowD = new Date();
+  const todayStr = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
+  let locs = [], pays = [], invs = [];
+
+  async function load() {
+    const el = document.getElementById('tx-list');
+    const lr = await sb.from('tax_locations').select('*').eq('client_id', clientId).order('name');
+    if (lr.error) { if (el) el.innerHTML = `<div class="alert alert-red">${esc(lr.error.message)}</div>`; return; }
+    locs = lr.data || [];
+    try {
+      pays = await bizFetchAll(() => sb.from('tax_payments').select('*').eq('client_id', clientId).order('id'));
+      const since = `${nowD.getFullYear() - 3}-01-01`;
+      invs = await bizFetchAll(() => sb.from('client_invoices').select('id,issue_date,status,subtotal,tax_amount,tax_location_id,invoice_number').eq('client_id', clientId).in('status', ['sent', 'paid']).gte('issue_date', since).order('id'));
+    } catch (e) { console.error(e); pays = []; invs = []; }
+    window._txLocs = locs;
+    draw();
+  }
+  const inRange = (i, p) => String(i.issue_date) >= p.start && String(i.issue_date) <= p.end;
+  function rowsFor(loc) {
+    return taxPeriods(loc.filing_frequency, nowD).map(p => {
+      const mine = invs.filter(i => i.tax_location_id === loc.id && inRange(i, p));
+      const collected = mine.reduce((t, i) => t + parseFloat(i.tax_amount || 0), 0);
+      const sales = mine.filter(i => parseFloat(i.tax_amount || 0) > 0).reduce((t, i) => t + parseFloat(i.subtotal || 0), 0);
+      const paid = pays.filter(x => x.location_id === loc.id && x.period_start === p.start).reduce((t, x) => t + parseFloat(x.amount || 0), 0);
+      const due = taxDueDate(p.end, loc.due_day);
+      return Object.assign({}, p, { collected: Math.round(collected * 100) / 100, sales, paid: Math.round(paid * 100) / 100, balance: Math.round((collected - paid) * 100) / 100, due, inProgress: todayStr <= p.end, overdue: (collected - paid) > 0.005 && todayStr > due });
+    });
+  }
+
+  function draw() {
+    const el = document.getElementById('tx-list'); if (!el) return;
+    const yr = String(nowD.getFullYear());
+    const yearInv = invs.filter(i => String(i.issue_date).slice(0, 4) === yr);
+    const collectedYr = yearInv.reduce((t, i) => t + parseFloat(i.tax_amount || 0), 0);
+    const paidYr = pays.filter(x => String(x.paid_on).slice(0, 4) === yr).reduce((t, x) => t + parseFloat(x.amount || 0), 0);
+    let owed = 0, overdueN = 0, nextDue = '';
+    locs.filter(l => l.active).forEach(l => rowsFor(l).forEach(r => { if (r.balance > 0.005 && !r.inProgress) { owed += r.balance; if (r.overdue) overdueN++; } if (r.balance > 0.005 && (!nextDue || r.due < nextDue) && !r.overdue) nextDue = r.due; }));
+    const unassigned = yearInv.filter(i => !i.tax_location_id && parseFloat(i.tax_amount || 0) > 0);
+    const unassignedTax = unassigned.reduce((t, i) => t + parseFloat(i.tax_amount || 0), 0);
+    const tile = (label, val, warn) => `<div style="flex:1 1 150px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px"><div style="font-size:11px;color:var(--muted)">${label}</div><div style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;${warn ? 'color:#b03a3a' : ''}">${val}</div></div>`;
+    document.getElementById('tx-summary').innerHTML = (locs.length || collectedYr) ? tile(`Tax collected in ${yr}`, money(collectedYr)) + tile(`Paid in ${yr}`, money(paidYr)) + tile('Owed from finished periods', money(owed), overdueN > 0) + tile('Next payment due', nextDue || '—') : '';
+    if (!locs.length) {
+      el.innerHTML = `<div class="empty"><div class="empty-icon">🧮</div>No locations yet. Add each place where you collect sales tax (for example "Miami store"), with its rate. Then pick it on your invoices.</div>` + unassignedHtml(unassignedTax, unassigned.length);
+      return;
+    }
+    el.innerHTML = locs.map(l => {
+      const comps = Array.isArray(l.components) ? l.components : [];
+      const rows = l.active ? rowsFor(l) : [];
+      const freqLbl = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Yearly' }[l.filing_frequency];
+      return `<div class="card" style="margin-bottom:16px;${l.active ? '' : 'opacity:.65'}">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="flex:1;min-width:200px">
+            <div style="font-weight:700;font-size:15px;overflow-wrap:anywhere">${esc(l.name)}${l.state ? ` <span style="font-size:11px;color:var(--muted);font-weight:600">${esc(l.state)}</span>` : ''}${l.active ? '' : ' <span style="font-size:11px;color:var(--muted)">(inactive)</span>'}</div>
+            <div style="font-size:13px;margin-top:4px">Combined rate <b>${parseFloat(l.rate)}%</b> · files ${freqLbl.toLowerCase()}, due the ${l.due_day}th of the next month${l.permit_number ? ` · Permit ${esc(l.permit_number)}` : ''}</div>
+            ${comps.length > 1 ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${comps.map(c => `${esc(c.name)} ${parseFloat(c.rate)}%`).join(' + ')}</div>` : ''}
+            ${l.jurisdiction ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(l.jurisdiction)}</div>` : ''}
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap">
+            <button class="tx-pay" data-lid="${esc(l.id)}" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--text)">Payments</button>
+            <button class="tx-edit" data-lid="${esc(l.id)}" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--text)">Edit</button>
+            <button class="tx-del" data-lid="${esc(l.id)}" style="border:1px solid var(--red);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--red)">Delete</button>
+          </div>
+        </div>
+        ${l.active ? `<div style="overflow-x:auto;margin-top:12px"><table style="width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;min-width:520px">
+          <thead><tr style="text-align:right;color:var(--muted)"><th style="text-align:left;padding:6px 4px">Period</th><th style="padding:6px 4px">Taxable sales</th><th style="padding:6px 4px">Tax collected</th><th style="padding:6px 4px">Paid</th><th style="padding:6px 4px">Balance</th><th style="padding:6px 4px">Due</th><th></th></tr></thead>
+          <tbody>${rows.map(r => `<tr style="text-align:right;border-top:1px solid var(--border)">
+            <td style="text-align:left;padding:6px 4px;font-weight:600">${esc(r.label)}${r.inProgress ? ' <span style="font-weight:400;color:var(--muted)">(in progress)</span>' : ''}</td>
+            <td style="padding:6px 4px">${money(r.sales)}</td><td style="padding:6px 4px">${money(r.collected)}</td><td style="padding:6px 4px">${money(r.paid)}</td>
+            <td style="padding:6px 4px;font-weight:700;color:${r.overdue ? '#b03a3a' : 'var(--text)'}">${money(r.balance)}${r.overdue ? ' ⚠' : ''}</td>
+            <td style="padding:6px 4px;color:${r.overdue ? '#b03a3a' : 'var(--muted)'}">${esc(r.due)}</td>
+            <td style="padding:6px 0 6px 6px">${r.balance > 0.005 ? `<button class="tx-record" data-lid="${esc(l.id)}" data-ps="${esc(r.start)}" style="border:1px solid var(--border);background:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:var(--text)">Record payment</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      </div>`;
+    }).join('') + unassignedHtml(unassignedTax, unassigned.length);
+    el.querySelectorAll('.tx-edit').forEach(b => b.addEventListener('click', () => txOpenLoc(b.dataset.lid)));
+    el.querySelectorAll('.tx-del').forEach(b => b.addEventListener('click', () => txDelLoc(b.dataset.lid)));
+    el.querySelectorAll('.tx-pay').forEach(b => b.addEventListener('click', () => txOpenPay(b.dataset.lid)));
+    el.querySelectorAll('.tx-record').forEach(b => b.addEventListener('click', () => txOpenPay(b.dataset.lid, b.dataset.ps)));
+  }
+  function unassignedHtml(tax, n) {
+    return tax > 0 ? `<div class="card" style="border-color:#e3c36a;background:#fffaf0;color:#5c4710;font-size:13px">⚠ ${n} invoice${n === 1 ? '' : 's'} this year charged <b>${money(tax)}</b> of tax but ${n === 1 ? 'has' : 'have'} no tax location, so ${n === 1 ? 'it is' : 'they are'} not in the tables above. Open ${n === 1 ? 'it' : 'them'} in Sales and pick a location.</div>` : '';
+  }
+
+  const modal = h => { document.getElementById('tx-modal-box').innerHTML = h; document.getElementById('tx-modal').style.display = 'flex'; };
+  window.txClose = () => { const m = document.getElementById('tx-modal'); if (m) m.style.display = 'none'; };
+  const head = t => `<div style="display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface)"><div style="font-weight:700;font-size:16px">${t}</div><button onclick="txClose()" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button></div>`;
+  const lbl = t => `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">${t}</label>`;
+  const STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','DC'];
+
+  const compRow = (c) => `<div class="tx-comp" style="display:grid;grid-template-columns:minmax(0,1fr) 90px 28px;gap:6px;margin-bottom:6px"><input class="input tx-cname" placeholder="e.g. County surtax" value="${esc(c.name || '')}" style="min-width:0;width:100%;box-sizing:border-box"><input class="input tx-crate" type="number" min="0" max="100" step="0.001" placeholder="%" value="${c.rate === '' || c.rate == null ? '' : parseFloat(c.rate)}" oninput="txSumRate()" style="min-width:0;width:100%;box-sizing:border-box"><button type="button" onclick="this.closest('.tx-comp').remove();txSumRate()" style="background:none;border:none;color:var(--red);font-size:16px;cursor:pointer">✕</button></div>`;
+  window.txAddComp = () => { document.getElementById('tx-comps').insertAdjacentHTML('beforeend', compRow({ name: '', rate: '' })); };
+  window.txSumRate = () => { const t = [...document.querySelectorAll('.tx-crate')].reduce((s, e) => s + (parseFloat(e.value) || 0), 0); const el = document.getElementById('tx-total'); if (el) el.textContent = (Math.round(t * 10000) / 10000) + '%'; };
+
+  window.txOpenLoc = function (id) {
+    const l = id ? locs.find(x => x.id === id) : null;
+    const comps = l && Array.isArray(l.components) && l.components.length ? l.components : [{ name: 'Sales tax', rate: l ? parseFloat(l.rate) : '' }];
+    modal(`${head(l ? 'Edit Location' : 'Add Location')}
+      <div style="padding:22px;display:flex;flex-direction:column;gap:14px">
+        <div>${lbl('Location name *')}<input id="tl-name" class="input" value="${esc(l?.name || '')}" placeholder="e.g. Miami store"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('State')}<select id="tl-state" class="input" style="min-width:0;width:100%;box-sizing:border-box"><option value="">--</option>${STATES.map(s => `<option ${l?.state === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          <div style="min-width:0">${lbl('County / city (optional)')}<input id="tl-juris" class="input" value="${esc(l?.jurisdiction || '')}" placeholder="Miami-Dade" style="min-width:0;width:100%;box-sizing:border-box"></div>
+        </div>
+        <div><div style="font-weight:600;font-size:13px;margin-bottom:6px">Tax rates at this location</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Add the state rate, then any county, city or other tax (such as a tourist or food-and-beverage tax) as separate lines.</div>
+          <div id="tx-comps">${comps.map(compRow).join('')}</div>
+          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:4px 12px" onclick="txAddComp()">+ Add another tax</button>
+          <div style="text-align:right;font-size:13px;margin-top:6px">Combined rate: <b id="tx-total">0%</b></div></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('How often you file')}<select id="tl-freq" class="input" style="min-width:0;width:100%;box-sizing:border-box"><option value="monthly" ${(l?.filing_frequency || 'monthly') === 'monthly' ? 'selected' : ''}>Monthly</option><option value="quarterly" ${l?.filing_frequency === 'quarterly' ? 'selected' : ''}>Quarterly</option><option value="annual" ${l?.filing_frequency === 'annual' ? 'selected' : ''}>Yearly</option></select></div>
+          <div style="min-width:0">${lbl('Due on day of next month')}<input id="tl-due" class="input" type="number" min="1" max="28" value="${l ? l.due_day : 20}" style="min-width:0;width:100%;box-sizing:border-box"></div>
+          <div style="min-width:0">${lbl('Permit / account no.')}<input id="tl-permit" class="input" value="${esc(l?.permit_number || '')}" style="min-width:0;width:100%;box-sizing:border-box"></div>
+        </div>
+        ${l ? `<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer"><input type="checkbox" id="tl-active" ${l.active ? 'checked' : ''}> Active (shows on invoices)</label>` : ''}
+        <div id="tl-err" style="color:var(--red);font-size:13px"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn btn-secondary" onclick="txClose()">Cancel</button><button class="btn btn-primary" id="tl-save" onclick="txSaveLoc('${esc(id || '')}')">Save Location</button></div>
+      </div>`);
+    txSumRate();
+  };
+  window.txSaveLoc = async function (id) {
+    const err = document.getElementById('tl-err'); err.textContent = '';
+    const name = document.getElementById('tl-name').value.trim();
+    if (!name) { err.textContent = 'Please type a name for this location.'; return; }
+    if (locs.some(x => x.id !== id && (x.name || '').trim().toLowerCase() === name.toLowerCase())) { err.textContent = `You already have a location named "${name}".`; return; }
+    const comps = [...document.querySelectorAll('.tx-comp')].map(r => ({ name: r.querySelector('.tx-cname').value.trim(), rate: parseFloat(r.querySelector('.tx-crate').value) })).filter(c => c.name || !isNaN(c.rate));
+    if (comps.some(c => isNaN(c.rate) || c.rate < 0 || c.rate > 100)) { err.textContent = 'Each tax line needs a rate between 0 and 100.'; return; }
+    comps.forEach(c => { if (!c.name) c.name = 'Sales tax'; });
+    const rate = Math.round(comps.reduce((s, c) => s + c.rate, 0) * 10000) / 10000;
+    if (rate > 100) { err.textContent = 'The combined rate cannot be more than 100%.'; return; }
+    const due = parseInt(document.getElementById('tl-due').value, 10);
+    if (isNaN(due) || due < 1 || due > 28) { err.textContent = 'Due day must be between 1 and 28.'; return; }
+    const payload = { client_id: clientId, name, state: document.getElementById('tl-state').value || null, jurisdiction: document.getElementById('tl-juris').value.trim() || null, components: comps, rate,
+      filing_frequency: document.getElementById('tl-freq').value, due_day: due, permit_number: document.getElementById('tl-permit').value.trim() || null };
+    if (id) payload.active = document.getElementById('tl-active') ? document.getElementById('tl-active').checked : true;
+    document.getElementById('tl-save').disabled = true;
+    const res = id ? await sb.from('tax_locations').update(payload).eq('id', id) : await sb.from('tax_locations').insert(payload);
+    if (res.error) { document.getElementById('tl-save').disabled = false; err.textContent = /duplicate|unique/i.test(res.error.message) ? `You already have a location named "${name}".` : res.error.message; return; }
+    txClose(); await load();
+  };
+  window.txDelLoc = async function (id) {
+    const l = locs.find(x => x.id === id); if (!l) return;
+    const n = invs.filter(i => i.tax_location_id === id).length, p = pays.filter(x => x.location_id === id).length;
+    if (!confirm(`Delete "${l.name}"?${n ? `\n\n${n} invoice${n === 1 ? ' uses' : 's use'} it. They keep their tax amounts but lose the location.` : ''}${p ? `\n${p} recorded payment${p === 1 ? '' : 's'} will be deleted too.` : ''}\n\nTip: marking it inactive keeps the history.`)) return;
+    const { error } = await sb.from('tax_locations').delete().eq('id', id);
+    if (error) { alert(error.message); return; }
+    await load();
+  };
+
+  window.txOpenPay = function (lid, periodStart) {
+    const l = locs.find(x => x.id === lid); if (!l) return;
+    const rows = rowsFor(l);
+    const sel = periodStart || (rows.find(r => r.balance > 0.005) || rows[0]).start;
+    const mine = pays.filter(x => x.location_id === lid).sort((a, b) => String(b.paid_on).localeCompare(String(a.paid_on)));
+    modal(`${head(esc(l.name) + ' — payments')}
+      <div style="padding:22px;display:flex;flex-direction:column;gap:14px">
+        <div style="font-size:12px;color:var(--muted)">Record each time you send sales tax to the state or county.</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('For period')}<select id="tp-period" class="input" onchange="txPayPeriod('${esc(lid)}')" style="min-width:0;width:100%;box-sizing:border-box">${rows.map(r => `<option value="${esc(r.start)}" ${r.start === sel ? 'selected' : ''}>${esc(r.label)} (owed ${money(r.balance)})</option>`).join('')}</select></div>
+          <div style="min-width:0">${lbl('Amount paid')}<input id="tp-amt" class="input" type="number" min="0" step="0.01" style="min-width:0;width:100%;box-sizing:border-box"></div>
+          <div style="min-width:0">${lbl('Date paid')}<input id="tp-date" class="input" type="date" value="${todayStr}" style="min-width:0;width:100%;box-sizing:border-box"></div>
+          <div style="min-width:0">${lbl('Confirmation no. (optional)')}<input id="tp-ref" class="input" style="min-width:0;width:100%;box-sizing:border-box"></div>
+        </div>
+        <div id="tp-err" style="color:var(--red);font-size:13px"></div>
+        <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" id="tp-save" onclick="txSavePay('${esc(lid)}')">Save payment</button></div>
+        <div style="font-weight:600;font-size:13px;border-top:1px solid var(--border);padding-top:12px">Payments recorded</div>
+        <div style="max-height:200px;overflow-y:auto">${mine.length ? mine.map(x => `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:12px;padding:6px 0;border-bottom:1px solid var(--border)"><div style="min-width:0;overflow-wrap:anywhere"><b>${esc(String(x.paid_on))}</b> · period starting ${esc(String(x.period_start))}${x.reference ? ' · ' + esc(x.reference) : ''}</div><div style="display:flex;gap:8px;align-items:center;flex-shrink:0"><b style="font-variant-numeric:tabular-nums">${money(x.amount)}</b><button onclick="txDelPay('${esc(x.id)}','${esc(lid)}')" title="Remove" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:14px">✕</button></div></div>`).join('') : '<div style="font-size:12px;color:var(--muted)">None yet.</div>'}</div>
+      </div>`);
+    txPayPeriod(lid);
+  };
+  window.txPayPeriod = function (lid) {
+    const l = locs.find(x => x.id === lid); const ps = document.getElementById('tp-period')?.value; if (!l || !ps) return;
+    const r = rowsFor(l).find(x => x.start === ps); const a = document.getElementById('tp-amt');
+    if (r && a) a.value = r.balance > 0 ? r.balance.toFixed(2) : '';
+  };
+  window.txSavePay = async function (lid) {
+    const l = locs.find(x => x.id === lid); const err = document.getElementById('tp-err'); err.textContent = '';
+    const r = rowsFor(l).find(x => x.start === document.getElementById('tp-period').value);
+    const amt = parseFloat(document.getElementById('tp-amt').value);
+    if (isNaN(amt) || amt <= 0) { err.textContent = 'Please type the amount you paid.'; return; }
+    const date = document.getElementById('tp-date').value || todayStr;
+    document.getElementById('tp-save').disabled = true;
+    const { error } = await sb.from('tax_payments').insert({ client_id: clientId, location_id: lid, period_start: r.start, period_end: r.end, amount: Math.round(amt * 100) / 100, paid_on: date, reference: document.getElementById('tp-ref').value.trim() || null });
+    if (error) { document.getElementById('tp-save').disabled = false; err.textContent = error.message; return; }
+    await load(); txOpenPay(lid, r.start);
+  };
+  window.txDelPay = async function (pid, lid) {
+    if (!confirm('Remove this payment record?')) return;
+    const { error } = await sb.from('tax_payments').delete().eq('id', pid);
+    if (error) { alert(error.message); return; }
+    await load(); txOpenPay(lid);
+  };
+
+  await load();
+}
+
 // ── Pick a customer (invoices) or vendor (expenses) from the list, or add a new one on the spot ──
 window._bizCustomers = []; window._bizVendors = [];
 async function bizLoadPeople(clientId) {
@@ -6213,7 +6486,7 @@ async function bizResolvePerson(prefix, kind, clientId, email) {
 // ════════════════════════════════════════════════════════════
 async function renderClientInvoices(container) {
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
-  bizLoadPeople(clientId); bizLoadItems(clientId);
+  bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
 
   const addBtn = `<button class="btn btn-secondary" onclick="openClientNewInvoiceModal()">+ New Invoice</button>`;
@@ -6421,6 +6694,7 @@ function clientInvoiceFormHtml(inv, autoNum) {
         </div>`).join('')}
     </div>
     <button type="button" onclick="addCIItem()" class="btn btn-secondary" style="font-size:12px;padding:4px 12px;margin-bottom:16px">+ Add Item</button>
+    ${bizTaxLocSelectHtml('ci', inv?.tax_location_id)}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Tax Rate (%)</label>
         <input id="ci-tax" class="input" type="number" min="0" max="100" step="0.1" value="${inv?.tax_rate||0}" oninput="recalcCIInvoice()"></div>
@@ -6507,6 +6781,7 @@ window.saveCIInvoice = async function(existingId) {
     invoice_number: invoiceNum,
     customer_name:  customer,
     customer_id:    who.id,
+    tax_location_id: document.getElementById('ci-taxloc')?.value || null,
     issue_date:     document.getElementById('ci-date')?.value || new Date().toISOString().slice(0,10),
     due_date:       document.getElementById('ci-due')?.value  || null,
     status:         document.getElementById('ci-status')?.value || 'draft',
