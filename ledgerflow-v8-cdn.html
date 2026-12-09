@@ -5291,8 +5291,8 @@ function openClientDetail(c) {
             <input id="edit-phone" type="tel" value="${esc(c.phone||'')}" style="width:100%;padding:8px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:14px;box-sizing:border-box">
           </div>
           <div class="form-group" style="margin:0">
-            <label style="font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em">ADDRESS</label>
-            <input id="edit-address" type="text" value="${esc(c.address||'')}" style="width:100%;padding:8px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:14px;box-sizing:border-box">
+            <label style="font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em">ADDRESS (street, city, state, ZIP)</label>
+            <input id="edit-address" type="text" maxlength="300" placeholder="123 Main Ave, Miami, FL 33101" autocomplete="street-address" value="${esc(c.address||'')}" style="width:100%;padding:8px 10px;border-radius:6px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:14px;box-sizing:border-box">
           </div>
           <div style="display:flex;gap:12px">
             <div class="form-group" style="margin:0;flex:1">
