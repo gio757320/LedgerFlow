@@ -2130,8 +2130,10 @@ async function renderClientPortalHome(container) {
     const letters = lr.data || []; letters.forEach(l => { window._lfLetters[l.id] = l; });
     const pendingL = letters.find(l => l.status === 'sent');
     const signedL = pendingL ? null : letters.find(l => l.status === 'signed' && (!taxYear || l.tax_year === taxYear));
+    const sr = await sb.from('tax_summaries').select('*').eq('client_id', c.id).eq('status', 'sent').order('sent_at', { ascending: false }).limit(1);
+    const sumL = (sr.data || [])[0]; if (sumL) window._lfSummaries[sumL.id] = sumL;
     const hasEng = !!(engagement && taxYear);
-    if (!hasEng && !pendingL) { wrap.innerHTML = ''; return; }
+    if (!hasEng && !pendingL && !sumL) { wrap.innerHTML = ''; return; }
     let w2Done = true, confDone = true;
     if (hasEng) {
       const [w2r, pr] = await Promise.all([
@@ -2157,6 +2159,7 @@ async function renderClientPortalHome(container) {
     const docIcon = svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>');
     const penIcon = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>');
     const rows = [];
+    if (sumL) rows.push([docIcon, `Your ${esc(sumL.tax_year)} tax summary`, 'Your return is done. See your refund or balance due.', `<button id="cp-summary-btn" onclick="tsView('${esc(sumL.id)}', true)" style="${btn}">View summary</button>`]);
     if (pendingL) rows.push([penIcon, 'Sign your engagement letter', `Review and sign your ${esc(pendingL.tax_year)} terms of engagement.`, `<button id="cp-letter-btn" onclick="cpLetterOpen('${esc(pendingL.id)}')" style="${btn}">Review and sign</button>`]);
     else if (signedL) rows.push([penIcon, 'Engagement letter', `Your ${esc(signedL.tax_year)} terms of engagement.`, `<div style="text-align:right">${done('Letter signed')}<br><button onclick="lfLetterView('${esc(signedL.id)}')" style="background:none;border:0;font-size:12px;color:#24885a;font-weight:600;cursor:pointer;padding:0">View</button></div>`]);
     if (hasEng) {
@@ -2709,6 +2712,151 @@ window.elSendSave = async function () {
   const { error } = await sb.rpc('send_engagement_letter', { p_client: STATE.selectedClientId, p_tax_year: year, p_addressee: name, p_body: window._elBody });
   if (error) { g('el-go').disabled = false; err.textContent = error.message; return; }
   closeModal('el-send'); showToast('✓ Engagement letter sent to the client', 'green'); await window.elLoad();
+};
+
+
+// ── Final tax summary (sent when the return is done) ──
+window._lfSummaries = window._lfSummaries || {};
+function tsMoney(a) { return '$' + Number(a).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function tsLineParts(l) { return [l.return_type, tsMoney(l.amount) + (l.kind === 'refund' ? ' Refund' : ' Balance Due'), [l.method, l.last4 ? '**' + l.last4 : ''].filter(Boolean).join(' ')]; }
+function tsBuild(o) {
+  const rows = o.lines.map(l => tsLineParts(l).join(' | '));
+  return [lfLongDate(o.date || new Date()), '', o.name, ...(o.address ? o.address.split('\n').map(x => x.trim()).filter(Boolean) : []), '', `Dear ${o.greeting}:`, '',
+    `Below is a summary of your ${o.year} tax year.`, '', 'Return Type | Refund/Balance Due | Transaction Method', ...rows, '',
+    'The following returns will be e-filed and do not need to be mailed to the taxing authority:', ...o.lines.map(l => '- ' + l.return_type), '',
+    ...(o.personal && o.personal.length ? ['Personal information we have on file for you:', ...o.personal.map(x => x.label + ': ' + x.value), '', 'Please review this information. If anything is incorrect or has changed, send us a message so we can update your records.', ''] : []),
+    'Sincerely', '', o.signer, '', 'Manrique and Associates Llc'].join('\n');
+}
+function tsHtml(sm) {
+  const td = 'border:1px solid #cdd5df;padding:8px 10px;text-align:center;font-size:14px';
+  const addr = (sm.address || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const d = new Date(sm.sent_at || Date.now());
+  return `<div style="font-family:Georgia,'Times New Roman',serif;color:#1a2535;line-height:1.55">
+    <p style="margin:0 0 14px;font-weight:700">Manrique &amp; Associates Llc</p>
+    <p style="margin:0 0 14px">${esc(lfLongDate(d))}</p>
+    <p style="margin:0 0 14px">${esc(sm.addressee)}${addr.map(a => '<br>' + esc(a)).join('')}</p>
+    <p style="margin:0 0 14px">Dear ${esc(sm.greeting)}:</p>
+    <p style="margin:0 0 14px">Below is a summary of your ${esc(sm.tax_year)} tax year.</p>
+    <div style="overflow-x:auto;margin:0 0 14px"><table style="border-collapse:collapse;width:100%;min-width:420px"><tr style="background:#f1f4f8;font-weight:700"><td style="${td}">Return Type</td><td style="${td}">Refund/Balance Due</td><td style="${td}">Transaction Method</td></tr>
+    ${(sm.lines || []).map(l => `<tr>${tsLineParts(l).map((x, i) => `<td style="${td}${i === 1 ? ';font-weight:700;color:' + (l.kind === 'refund' ? '#1d6e49' : '#b4232c') : ''}">${esc(x)}</td>`).join('')}</tr>`).join('')}</table></div>
+    <p style="margin:0 0 6px">The following returns will be e-filed and do not need to be mailed to the taxing authority:</p>
+    <ul style="margin:0 0 14px;padding-left:22px">${(sm.lines || []).map(l => `<li>${esc(l.return_type)}</li>`).join('')}</ul>
+    ${(sm.personal_info || []).length ? `<p style="margin:0 0 6px"><b>Personal information we have on file for you</b></p>
+      <table style="border-collapse:collapse;width:100%;margin:0 0 10px">${sm.personal_info.map(x => `<tr><td style="border:1px solid #cdd5df;padding:6px 10px;font-size:13px;width:38%;background:#f7f9fb">${esc(x.label)}</td><td style="border:1px solid #cdd5df;padding:6px 10px;font-size:13px">${esc(x.value)}</td></tr>`).join('')}</table>
+      <p style="margin:0 0 14px">Please review this information. If anything is incorrect or has changed, send us a message so we can update your records.</p>` : ''}
+    <p style="margin:0 0 14px">Sincerely</p><p style="margin:0 0 14px">${esc(sm.signer)}</p><p style="margin:0">Manrique and Associates Llc</p></div>`;
+}
+window.tsPrint = function (id) {
+  const sm = window._lfSummaries[id]; if (!sm) return;
+  const w = window.open('', '_blank'); if (!w) { showToast('Please allow pop-ups to print or save as PDF', 'red'); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(sm.tax_year)} tax summary</title><style>body{max-width:720px;margin:40px auto;padding:0 20px;font-size:14px}</style></head><body>${tsHtml(sm)}</body></html>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+};
+window.tsView = async function (id, asClient) {
+  const sm = window._lfSummaries[id]; if (!sm) return;
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'ts-view';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:720px"><div class="modal-header"><h3>${esc(sm.tax_year)} tax summary</h3><button class="modal-close" onclick="closeModal('ts-view')" aria-label="Close">×</button></div>
+    <div class="modal-body"><div style="border:1px solid #e2e8ef;border-radius:10px;padding:18px 20px;max-height:60vh;overflow:auto;background:#fff">${tsHtml(sm)}</div></div>
+    <div class="modal-footer"><button class="btn" onclick="tsPrint('${esc(sm.id)}')" style="background:#fff;color:#1a2535;border:1.5px solid #cdd5df">Print / save as PDF</button><button class="btn btn-primary" onclick="closeModal('ts-view')">Close</button></div></div>`;
+  document.body.appendChild(bd);
+  if (asClient && !sm.viewed_at) { await sb.rpc('view_tax_summary', { p_id: id }); sm.viewed_at = new Date().toISOString(); }
+};
+window.tsLoad = async function () {
+  const box = document.getElementById('cov-summaries'); const cid = STATE.selectedClientId; if (!box || !cid) return;
+  const { data } = await sb.from('tax_summaries').select('*').eq('client_id', cid).order('sent_at', { ascending: false });
+  const list = data || []; list.forEach(x => { window._lfSummaries[x.id] = x; });
+  const pill = (t, bg, fg) => `<span style="background:${bg};color:${fg};font-size:11px;font-weight:700;padding:3px 10px;border-radius:12px;white-space:nowrap">${t}</span>`;
+  const dt = v => new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  box.innerHTML = list.length ? list.map(x => {
+    const st = x.status === 'void' ? pill('Withdrawn', '#eee', '#6b7a8f') : x.viewed_at ? pill('Viewed by client', 'rgba(46,158,107,.15)', '#1f6b1f') : pill('Sent, not viewed yet', '#fff3d6', '#8a5a00');
+    const sum = (x.lines || []).map(l => `${tsMoney(l.amount)} ${l.kind === 'refund' ? 'refund' : 'due'}`).join(', ');
+    return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border)"><b style="font-size:14px">${esc(x.tax_year)}</b>${st}<span style="font-size:12px;color:var(--muted);flex:1;min-width:120px">${esc(sum)} · sent ${dt(x.sent_at)}</span>
+      <button class="btn btn-secondary ts-view-btn" onclick="tsView('${esc(x.id)}')" style="padding:4px 10px;font-size:12px">View</button>${x.status === 'sent' ? `<button class="btn btn-secondary ts-void" onclick="tsVoid('${esc(x.id)}')" style="padding:4px 10px;font-size:12px">Withdraw</button>` : ''}</div>`;
+  }).join('') : '<div style="color:var(--muted);font-size:13px">No tax summary sent yet.</div>';
+};
+window.tsVoid = async function (id) {
+  if (!confirm('Withdraw this summary? The client will no longer see it.')) return;
+  const { error } = await sb.rpc('void_tax_summary', { p_id: id, p_reason: 'Withdrawn by staff' });
+  if (error) { showToast('Could not withdraw: ' + error.message, 'red'); return; }
+  showToast('Summary withdrawn', 'green'); await window.tsLoad();
+};
+function tsRowHtml() {
+  const f = 'min-width:0;box-sizing:border-box;width:100%';
+  return `<div class="ts-row" style="border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;align-items:end">
+    <div><label style="font-size:11px;font-weight:600">Return</label><input class="input ts-type" list="ts-types" maxlength="60" value="Federal Income Tax" style="${f}"></div>
+    <div><label style="font-size:11px;font-weight:600">Result</label><select class="input ts-kind" style="${f}"><option value="refund">Refund</option><option value="balance_due">Balance due</option></select></div>
+    <div><label style="font-size:11px;font-weight:600">Amount ($)</label><input class="input ts-amt" inputmode="decimal" placeholder="0.00" style="${f}"></div>
+    <div><label style="font-size:11px;font-weight:600">Method</label><select class="input ts-method" style="${f}"><option value="">None</option><option>Direct Deposit</option><option>Withdrawal</option><option>Refund</option><option>Check</option><option>Pay online</option></select></div>
+    <div><label style="font-size:11px;font-weight:600">Account last 4 (optional)</label><input class="input ts-last4" inputmode="numeric" maxlength="4" placeholder="1234" style="${f}"></div>
+    <div><button class="btn btn-secondary ts-rm" type="button" onclick="this.closest('.ts-row').remove();tsPreview()" style="padding:6px 10px;font-size:12px">Remove</button></div></div>`;
+}
+function tsReadLines(strict) {
+  const out = [];
+  for (const r of document.querySelectorAll('#ts-rows .ts-row')) {
+    const type = r.querySelector('.ts-type').value.trim(), amtRaw = r.querySelector('.ts-amt').value.replace(/[$,\s]/g, ''), last4 = r.querySelector('.ts-last4').value.trim();
+    if (strict) {
+      if (type.length < 2) return 'Each row needs the return name.';
+      if (!/^\d{1,9}(\.\d{1,2})?$/.test(amtRaw)) return 'Enter each amount as a number, for example 2391 or 2391.50.';
+      if (last4 && !/^\d{1,4}$/.test(last4)) return 'Account digits: only the last 4 numbers.';
+    }
+    out.push({ return_type: type, kind: r.querySelector('.ts-kind').value, amount: /^\d{1,9}(\.\d{1,2})?$/.test(amtRaw) ? amtRaw : '0', method: r.querySelector('.ts-method').value, last4 });
+  }
+  return out;
+}
+function tsReadPersonal() {
+  return document.getElementById('ts-personal').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf(':'); return i > 0 ? { label: l.slice(0, i).trim(), value: l.slice(i + 1).trim() } : { label: 'Note', value: l }; }).filter(x => x.value).slice(0, 20);
+}
+window.tsPreview = function () {
+  const lines = tsReadLines(false); const g = x => document.getElementById(x).value;
+  window._tsBody = tsBuild({ date: new Date(), name: g('ts-name').trim() || '[name]', address: g('ts-addr'), greeting: g('ts-greet').trim() || '[name]', year: g('ts-year'), lines: Array.isArray(lines) ? lines : [], personal: tsReadPersonal(), signer: g('ts-signer').trim() || 'Giovanny Manrique' });
+  document.getElementById('ts-prev').innerHTML = tsHtml({ sent_at: new Date().toISOString(), addressee: g('ts-name').trim() || '[name]', address: g('ts-addr'), greeting: g('ts-greet').trim() || '[name]', tax_year: g('ts-year'), lines: Array.isArray(lines) ? lines : [], personal_info: tsReadPersonal(), signer: g('ts-signer').trim() || 'Giovanny Manrique' });
+};
+window.tsSendOpen = async function () {
+  const cid = STATE.selectedClientId; if (!cid) return;
+  const [{ data: cl }, eng, prR] = await Promise.all([sb.from('clients').select('full_name,address').eq('id', cid).maybeSingle(), loadActiveEngagement(cid), sb.from('client_tax_profiles').select('*').eq('client_id', cid).limit(1)]);
+  const name = (cl && cl.full_name) || '', year = (eng && eng.taxYear) || (new Date().getFullYear() - 1);
+  const pr = (prR.data || [])[0] || {}, lbl = (arr, v) => ((arr.find(x => x[0] === v) || [])[1]) || '';
+  const piLines = [['Legal name', pr.legal_name || name], ['Phone', pr.phone], ['Mailing address', (pr.address || (cl && cl.address) || '').replace(/\n+/g, ', ')], ['State', pr.state], ['Filing status', lbl(CP_FILING, pr.filing_status)], ['Refund preference', lbl(CP_REFUND, pr.refund_method)],
+    ...((pr.dependents || []).map((d, i) => ['Dependent ' + (i + 1), [d.name, d.relationship, d.birth_year ? 'born ' + d.birth_year : ''].filter(Boolean).join(', ')]))].filter(x => x[1]).map(x => x[0] + ': ' + x[1]).join('\n');
+  const lab = 'font-size:12px;font-weight:600;display:block;margin-bottom:4px', inp = 'width:100%;box-sizing:border-box;min-width:0';
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'ts-send';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:780px"><div class="modal-header"><h3>Send final tax summary</h3><button class="modal-close" onclick="closeModal('ts-send')" aria-label="Close">×</button></div>
+    <div class="modal-body">
+      <datalist id="ts-types"><option value="Federal Income Tax"><option value="State Income Tax"></datalist>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin-bottom:12px">
+        <div><label style="${lab}">Tax year</label><input id="ts-year" class="input" type="number" min="2000" max="2100" value="${esc(year)}" style="${inp}"></div>
+        <div><label style="${lab}">Name(s)</label><input id="ts-name" class="input" maxlength="150" value="${esc(name.toUpperCase())}" style="${inp}"></div>
+        <div><label style="${lab}">Greeting: Dear ...</label><input id="ts-greet" class="input" maxlength="100" value="${esc((name.split(/\s+/)[0] || '').toUpperCase())}" style="${inp}"></div>
+        <div><label style="${lab}">Signed by</label><input id="ts-signer" class="input" maxlength="80" value="Giovanny Manrique" style="${inp}"></div>
+        <div style="grid-column:1/-1"><label style="${lab}">Mailing address (one line per row)</label><textarea id="ts-addr" class="input" rows="2" maxlength="300" style="${inp}">${esc((cl && cl.address) || '')}</textarea></div></div>
+      <div style="font-size:12px;font-weight:600;margin-bottom:6px">Returns — pick refund or balance due for each</div>
+      <div id="ts-rows">${tsRowHtml()}</div>
+      <button class="btn btn-secondary" id="ts-add" type="button" style="padding:5px 12px;font-size:12px;margin-bottom:12px">+ Add another return</button>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Never type a full bank account number. Only the last 4 digits.</div>
+      <label style="${lab}">Personal information for the client to review (one per line, "Label: value" — edit or delete lines; leave empty to skip)</label>
+      <textarea id="ts-personal" class="input" rows="6" maxlength="3000" style="${inp};margin-bottom:6px">${esc(piLines)}</textarea>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Filled from what the client confirmed in the portal. Do not put Social Security or full account numbers here.</div>
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px">Preview (this is what the client sees)</div>
+      <div id="ts-prev" style="border:1px solid var(--border);border-radius:10px;padding:14px 16px;max-height:34vh;overflow:auto;background:#fff"></div>
+      <div id="ts-err" style="color:#dc2626;font-size:13px;margin-top:8px"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('ts-send')" style="background:#fff;color:#1a2535;border:1.5px solid #cdd5df">Cancel</button><button class="btn btn-primary" id="ts-go" onclick="tsSendSave()">Send to client</button></div></div>`;
+  document.body.appendChild(bd);
+  const root = document.getElementById('ts-send');
+  root.addEventListener('input', tsPreview); root.addEventListener('change', tsPreview);
+  document.getElementById('ts-add').onclick = () => { if (document.querySelectorAll('#ts-rows .ts-row').length >= 8) return; document.getElementById('ts-rows').insertAdjacentHTML('beforeend', tsRowHtml()); tsPreview(); };
+  tsPreview();
+};
+window.tsSendSave = async function () {
+  const g = x => document.getElementById(x), err = g('ts-err'); err.textContent = '';
+  const year = parseInt(g('ts-year').value, 10);
+  if (!(year >= 2000 && year <= 2100)) { err.textContent = 'Enter a valid tax year.'; return; }
+  if (!g('ts-name').value.trim() || !g('ts-greet').value.trim()) { err.textContent = 'Please fill in the name and the greeting.'; return; }
+  const lines = tsReadLines(true); if (typeof lines === 'string') { err.textContent = lines; return; }
+  if (!lines.length) { err.textContent = 'Add at least one return.'; return; }
+  tsPreview(); g('ts-go').disabled = true;
+  const { error } = await sb.rpc('send_tax_summary', { p_client: STATE.selectedClientId, p_tax_year: year, p_addressee: g('ts-name').value.trim(), p_address: g('ts-addr').value, p_greeting: g('ts-greet').value.trim(), p_lines: lines, p_signer: g('ts-signer').value.trim() || 'Giovanny Manrique', p_body: window._tsBody, p_personal: tsReadPersonal() });
+  if (error) { g('ts-go').disabled = false; err.textContent = error.message; return; }
+  closeModal('ts-send'); showToast('✓ Tax summary sent to the client', 'green'); await window.tsLoad();
 };
 
 
@@ -4104,6 +4252,10 @@ async function renderClientOverview(container) {
           <div class="card-body" id="cov-letters"><span class="spinner"></span> Loading…</div>
         </div>
         <div class="card" style="margin-top:16px">
+          <div class="card-h" style="display:flex;align-items:center;justify-content:space-between;gap:8px">Final tax summary <button class="btn btn-primary" id="ts-send-btn" onclick="tsSendOpen()" style="padding:5px 12px;font-size:12px">+ Send summary</button></div>
+          <div class="card-body" id="cov-summaries"><span class="spinner"></span> Loading…</div>
+        </div>
+        <div class="card" style="margin-top:16px">
           <div class="card-h">Services</div>
           <div class="card-body" id="cov-services">—</div>
         </div>
@@ -4126,6 +4278,7 @@ async function renderClientOverview(container) {
 
   const cid = STATE.selectedClientId;
   window.elLoad();
+  window.tsLoad();
 
   // Load counts in parallel
   const [docsRes, taxRes, tasksRes, checklistRes] = await Promise.all([
