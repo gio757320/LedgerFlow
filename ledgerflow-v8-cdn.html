@@ -201,6 +201,11 @@ body.client-portal .page-header .page-actions .btn-secondary { background: #2f5f
 /* Client portal: hide the navy topbar — compact sticky header takes its place */
 body.client-portal #topbar { display: none !important; }
 /* Client portal compact sticky header */
+#client-portal-sticky-hdr.cp-personal #cp-svc-select { order: 1; }
+#client-portal-sticky-hdr.cp-personal .cp-spacer { order: 2; }
+#client-portal-sticky-hdr.cp-personal #cp-hdr-chip { order: 3; background: none; font-size: 14px; }
+#client-portal-sticky-hdr.cp-personal > button { order: 4; }
+@media (max-width: 700px) { #client-portal-sticky-hdr { flex-wrap: wrap; padding: 8px 14px; gap: 8px 12px; } #client-portal-sticky-hdr #cp-svc-select { flex: 1 1 100%; max-width: none; order: 5; } }
 #client-portal-sticky-hdr {
   background: #fff; border-bottom: 1px solid #e2e8ef;
   padding: 0 24px; display: flex; align-items: center; gap: 16px;
@@ -660,12 +665,18 @@ tr:hover td { background: rgba(46,158,107,.04); }
       <!-- Client portal compact sticky header (hidden for firm staff) -->
       <div id="client-portal-sticky-hdr" hidden>
         <!-- Wordmark -->
-        <div style="font-family:'DM Serif Display',serif;font-size:17px;color:#0f1f3d;letter-spacing:-.2px;white-space:nowrap">
-          Ledger<span style="color:#c9963a">Flow</span>
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <svg width="32" height="28" viewBox="0 0 32 28" aria-hidden="true"><path d="M3 15l8 9L25 4" fill="none" stroke="#1d4ed8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 25l7-2 10-11-4-2z" fill="#3fae49"/></svg>
+          <div style="line-height:1.1">
+            <div style="font-family:'DM Serif Display',serif;font-size:17px;color:#0f1f3d;letter-spacing:-.2px;white-space:nowrap">Ledger<span style="color:#c9963a">Flow</span></div>
+            <div style="font-size:10px;color:#6b7a8f;white-space:nowrap">by Manrique &amp; Associates</div>
+          </div>
         </div>
+        <!-- Service switcher (individual clients) -->
+        <select id="cp-svc-select" hidden aria-label="Service" onchange="cpSvcChanged(this.value)" style="min-width:0;max-width:260px;padding:8px 12px;border:1.5px solid #cdd5df;border-radius:10px;background:#fff;color:#1a2535;font-size:14px;font-weight:500"></select>
         <!-- Active client/business chip -->
         <div id="cp-hdr-chip" style="display:flex;align-items:center;gap:6px;background:#f0f4f8;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;color:#1a2535;white-space:nowrap"></div>
-        <div style="flex:1"></div>
+        <div class="cp-spacer" style="flex:1"></div>
         <!-- Sign out -->
         <button onclick="sb.auth.signOut({scope:'global'})" style="font-size:12px;font-weight:600;color:#6b7a8f;background:none;border:1px solid #e2e8ef;border-radius:6px;padding:5px 12px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:5px">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -1244,6 +1255,8 @@ function showApp() {
         : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6b7a8f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
       cpChip.innerHTML = icon + esc(STATE.clientRow.full_name);
     }
+    cpHdr.classList.toggle('cp-personal', !STATE.isStaff && !!STATE.clientRow && (STATE.clientRow.client_type || 'personal') !== 'business');
+    cpSyncScope();
   }
 
   // Client portal banner
@@ -1411,8 +1424,26 @@ function updateClientWorkspaceNav() {
 // ════════════════════════════════════════════════════════════
 //  NAVIGATION
 // ════════════════════════════════════════════════════════════
+function cpSvcOptions() {
+  const c = STATE.clientRow || {}, svcs = c.services || ['tax'], o = [];
+  if (svcs.includes('tax') || !svcs.length) o.push({ v: 'cp-home', l: 'Personal taxes' });
+  if (svcs.includes('routeworth')) o.push({ v: 'cp-integrations', l: 'Driver taxes (RouteWorth)' });
+  if (!o.length) o.push({ v: 'cp-home', l: 'Personal taxes' });
+  return o;
+}
+function cpSyncScope() {
+  const sel = document.getElementById('cp-svc-select'); if (!sel) return;
+  const personal = !STATE.isStaff && STATE.clientRow && (STATE.clientRow.client_type || 'personal') !== 'business';
+  sel.hidden = !personal; if (!personal) return;
+  const o = cpSvcOptions();
+  sel.innerHTML = o.map(x => `<option value="${x.v}">${x.l}</option>`).join('');
+  sel.disabled = o.length < 2;
+  sel.value = STATE.currentScreen === 'cp-integrations' && o.some(x => x.v === 'cp-integrations') ? 'cp-integrations' : 'cp-home';
+}
+window.cpSvcChanged = function (v) { navigateTo(v); };
 function navigateTo(screen) {
   STATE.currentScreen = screen;
+  try { cpSyncScope(); } catch (_) {}
   if (STATE.isStaff) { try { localStorage.setItem('lf_screen', screen); } catch (_) {} }
   document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.screen === screen));
   renderScreen(screen);
@@ -1903,7 +1934,7 @@ async function refreshUnreviewedCard() {
 //  INDIVIDUAL CLIENT PORTAL — shared helpers
 // ════════════════════════════════════════════════════════════
 // Shared upload handler for individual client doc uploads
-async function cpUploadDocs(files, clientId, progressEl, afterCb) {
+async function cpUploadDocs(files, clientId, progressEl, afterCb, docType) {
   if (!files.length) return;
   if (progressEl) progressEl.innerHTML = `<div style="padding:8px 0;font-size:13px;color:#6b7a8f">Uploading ${files.length} file(s)…</div>`;
   let uploaded = 0, failed = 0;
@@ -1915,7 +1946,8 @@ async function cpUploadDocs(files, clientId, progressEl, afterCb) {
     await sb.from('client_documents').insert({
       client_id: clientId, file_name: file.name, file_path: path,
       file_size: file.size, mime_type: file.type,
-      uploaded_by: (await sb.auth.getUser()).data.user?.id
+      uploaded_by: (await sb.auth.getUser()).data.user?.id,
+      ...(docType ? { doc_type: docType } : {})
     });
     uploaded++;
   }
@@ -1989,36 +2021,22 @@ async function renderClientPortalHome(container) {
       <!-- Upload progress banner -->
       <div id="cp-upload-progress" style="min-height:0;margin-bottom:0"></div>
 
-      <!-- Greeting row -->
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:24px;flex-wrap:wrap">
-        <div>
-          <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0 0 4px;line-height:1.2">
-            Hello, ${esc(firstName)} 👋
-          </h1>
-          <p style="font-size:13px;color:#6b7a8f;margin:0">
-            ${taxYear
-              ? `Here's what's happening with your <strong style="color:#1a2535">${taxYear} tax return</strong>.`
-              : `Welcome to your secure client portal.`}
-          </p>
-        </div>
-        <!-- Upload button -->
-        <label id="cp-home-upload-btn" style="
-          display:inline-flex;align-items:center;gap:7px;
-          background:#2563eb;color:#fff;border-radius:8px;
-          padding:8px 16px;font-size:13px;font-weight:600;cursor:pointer;
-          transition:background .15s;white-space:nowrap;flex-shrink:0
-        " onmouseenter="this.style.background='#1d4ed8'" onmouseleave="this.style.background='#2563eb'">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          Upload document
-          <input type="file" id="cp-home-upload-input" style="display:none" multiple
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
-        </label>
+      <!-- Greeting -->
+      <div style="margin-bottom:22px">
+        <h1 style="font-family:'DM Serif Display',serif;font-size:30px;color:#0f1f3d;margin:0 0 6px;line-height:1.15;overflow-wrap:anywhere">${cpGreeting()}, ${esc(c.full_name || firstName)}</h1>
+        <p style="font-size:15px;color:#6b7a8f;margin:0">Here's your tax and account overview.</p>
       </div>
 
-      <!-- Return status card -->
-      <div id="cp-status-card" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:20px 22px;margin-bottom:20px">
+      <!-- Tax year card -->
+      <div id="cp-status-card" style="background:#fff;border:1.5px solid #cdd5df;border-radius:14px;padding:20px 22px;margin-bottom:20px">
         <span class="spinner" style="width:14px;height:14px"></span>
       </div>
+
+      <!-- Next steps -->
+      <div id="cp-next-wrap" style="margin-bottom:20px"></div>
+
+      <!-- Prior returns -->
+      <div id="cp-prior-wrap" style="margin-bottom:24px"></div>
 
       <!-- What we need from you -->
       <div style="margin-bottom:20px">
@@ -2041,9 +2059,12 @@ async function renderClientPortalHome(container) {
 
       <!-- Recent documents -->
       <div style="margin-bottom:20px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Your documents</span>
-          <span id="cp-docs-badge" style="font-size:12px;color:#6b7a8f"></span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+          <span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f">Your documents <span id="cp-docs-badge" style="font-weight:500;text-transform:none;letter-spacing:0;margin-left:6px"></span></span>
+          <label id="cp-home-upload-btn" style="display:inline-flex;align-items:center;gap:6px;background:#fff;color:#2563eb;border:1px solid #cdd5df;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">
+            ⬆ Upload document
+            <input type="file" id="cp-home-upload-input" style="display:none" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
+          </label>
         </div>
         <div id="cp-docs-area" style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
           <div style="padding:20px;text-align:center"><span class="spinner"></span></div>
@@ -2061,7 +2082,7 @@ async function renderClientPortalHome(container) {
     await cpUploadDocs(files, c.id, prog, loadCpDocs);
   });
 
-  // Load return status — driven by tax_returns engagement row
+  // Tax year card (green "Action needed" pill is set by loadCpNext when steps are open)
   async function loadCpStatus() {
     const el = document.getElementById('cp-status-card');
     if (!el) return;
@@ -2082,25 +2103,70 @@ async function renderClientPortalHome(container) {
 
     const badge = engagementBadge(engagement.status);
     el.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-        <div>
-          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:6px">
-            ${taxYear} Tax Return
-          </div>
-          <div style="font-size:18px;font-weight:700;color:#0f1f3d;line-height:1.1">
-            ${esc(c.full_name)}
-          </div>
-          <div style="font-size:12px;color:#6b7a8f;margin-top:3px">Individual • ${taxYear} ${scopeLabel}</div>
+      <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
+        <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#2e9e6b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg>
+        <div style="flex:1;min-width:200px">
+          <div style="font-size:22px;font-weight:700;color:#0f1f3d;line-height:1.2">${taxYear} Personal Income Tax</div>
+          <div style="font-size:13px;color:#6b7a8f;margin-top:4px">Tax year: ${taxYear} &nbsp;•&nbsp; Personal return &nbsp;·&nbsp; <button onclick="navigateTo('cp-incometax')" style="background:none;border:none;color:#2563eb;font-size:13px;font-weight:600;cursor:pointer;padding:0">View details →</button></div>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <div style="display:inline-flex;align-items:center;gap:6px;background:${badge.bg};color:${badge.color};font-size:12px;font-weight:700;padding:5px 12px;border-radius:20px">
-            ${badge.icon} ${badge.label}
-          </div>
-          <button onclick="navigateTo('cp-incometax')" style="background:none;border:none;color:#2563eb;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px">
-            View details →
-          </button>
-        </div>
+        <div id="cp-status-pill" style="display:inline-flex;align-items:center;gap:6px;background:${badge.bg};color:${badge.color};font-size:14px;font-weight:700;padding:8px 18px;border-radius:22px;white-space:nowrap">${badge.icon} ${badge.label}</div>
       </div>`;
+  }
+
+  // Next steps: upload W-2 + confirm details
+  async function loadCpNext() {
+    const wrap = document.getElementById('cp-next-wrap'); if (!wrap) return;
+    if (!engagement || !taxYear) { wrap.innerHTML = ''; return; }
+    const [w2r, pr] = await Promise.all([
+      sb.from('client_documents').select('id').eq('client_id', c.id).eq('doc_type', 'w2').gte('uploaded_at', `${taxYear}-01-01`).limit(1),
+      sb.from('client_tax_profiles').select('confirmed_year,confirmed_at').eq('client_id', c.id).limit(1)
+    ]);
+    const w2Done = !!((w2r.data || []).length), confDone = !!((pr.data || [])[0] && pr.data[0].confirmed_year === taxYear);
+    const open = (w2Done ? 0 : 1) + (confDone ? 0 : 1);
+    const pill = document.getElementById('cp-status-pill'), card = document.getElementById('cp-status-card');
+    if (pill) {
+      if (open) { pill.style.background = '#dcf5d0'; pill.style.color = '#1f6b1f'; pill.textContent = 'Action needed'; }
+      else { const bd = engagementBadge(engagement.status); pill.style.background = bd.bg; pill.style.color = bd.color; pill.innerHTML = `${bd.icon} ${bd.label}`; }
+    }
+    if (card) card.style.borderColor = open ? '#3fae49' : '#cdd5df';
+    const btn = 'display:inline-flex;align-items:center;justify-content:center;background:#1d4ed8;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap;min-width:170px';
+    const done = t => `<span style="color:#1f6b1f;font-weight:700;font-size:14px;white-space:nowrap">✓ ${t}</span>`;
+    const row = (icon, title, sub, action, last) => `<div style="display:flex;align-items:center;gap:16px;padding:18px 0;${last ? '' : 'border-bottom:1px solid #e8edf3;'}flex-wrap:wrap">
+        <div style="flex-shrink:0;width:40px;text-align:center">${icon}</div>
+        <div style="flex:1;min-width:200px"><div style="font-size:17px;font-weight:700;color:#0f1f3d">${title}</div><div style="font-size:13px;color:#6b7a8f;margin-top:2px">${sub}</div></div>${action}</div>`;
+    const upIcon = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#0f1f3d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>';
+    const docIcon = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#0f1f3d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>';
+    const w2Action = w2Done ? `<div style="text-align:right">${done('W-2 uploaded')}<br><label style="font-size:12px;color:#2563eb;font-weight:600;cursor:pointer">Upload another<input type="file" class="cp-w2-input" style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple></label></div>`
+      : `<label style="${btn}">Upload W-2<input type="file" class="cp-w2-input" style="display:none" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple></label>`;
+    const confAction = confDone ? `<div style="text-align:right">${done('Details confirmed')}<br><button onclick="cpConfirmOpen()" style="background:none;border:0;font-size:12px;color:#2563eb;font-weight:600;cursor:pointer;padding:0">Review again</button></div>`
+      : `<button id="cp-confirm-btn" onclick="cpConfirmOpen()" style="${btn}">Confirm details</button>`;
+    wrap.innerHTML = `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:14px;padding:18px 24px 6px">
+        <div style="font-size:22px;font-weight:700;color:#0f1f3d;margin-bottom:4px">Next steps</div>
+        ${open === 0 ? `<div style="padding:14px 0 18px;color:#1f6b1f;font-weight:600;font-size:14px">✓ You're all caught up. We'll message you if anything else is needed.</div>` : ''}
+        ${row(upIcon, 'Upload your W-2', `Add your: ${taxYear} W-2 from your employer`, w2Action, false)}
+        ${row(docIcon, 'Confirm your details', 'Review and confirm your personal and tax information.', confAction, true)}
+      </div>`;
+    wrap.querySelectorAll('.cp-w2-input').forEach(inp => inp.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files); e.target.value = '';
+      await cpUploadDocs(files, c.id, document.getElementById('cp-upload-progress'), async () => { await loadCpDocs(); await loadCpNext(); }, 'w2');
+    }));
+  }
+  window._cpReloadNext = loadCpNext;
+
+  // Prior returns (filed returns from earlier tax years)
+  async function loadCpPrior() {
+    const wrap = document.getElementById('cp-prior-wrap'); if (!wrap) return;
+    const { data: rows } = await sb.from('tax_returns').select('id,tax_year,form,status,filed_date').eq('client_id', c.id).eq('status', 'filed').order('tax_year', { ascending: false }).limit(3);
+    const list = rows || [];
+    wrap.innerHTML = `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:14px;padding:18px 24px 8px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+        <div style="font-size:22px;font-weight:700;color:#0f1f3d">Prior returns</div>
+        <button onclick="navigateTo('cp-incometax')" style="background:none;border:0;color:#1d4ed8;font-size:14px;font-weight:600;cursor:pointer;padding:0">View all returns →</button></div>
+      ${list.length ? list.map((r, i) => `<button onclick="navigateTo('cp-incometax')" style="all:unset;box-sizing:border-box;display:flex;align-items:center;gap:16px;width:100%;padding:14px 0;cursor:pointer;${i < list.length - 1 ? 'border-bottom:1px solid #e8edf3;' : ''}">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#0f1f3d" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
+          <div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:600;color:#1a2535">${esc(r.tax_year)} Personal Income Tax</div><div style="font-size:13px;color:#6b7a8f;margin-top:2px">Filed ${r.filed_date ? new Date(r.filed_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</div></div>
+          <span style="font-size:22px;color:#1a2535">›</span></button>`).join('') : `<div style="padding:8px 0 16px;font-size:13px;color:#6b7a8f">No prior returns on file yet.</div>`}
+    </div>`;
   }
 
   // Load checklist
@@ -2226,7 +2292,7 @@ async function renderClientPortalHome(container) {
     }).join('');
   }
 
-  await Promise.all([loadCpStatus(), loadCpChecklist(), loadCpTasks(), loadCpDocs()]);
+  await Promise.all([loadCpStatus().then(loadCpNext), loadCpPrior(), loadCpChecklist(), loadCpTasks(), loadCpDocs()]);
 }
 
 // ════════════════════════════════════════════════════════════
@@ -2459,6 +2525,74 @@ async function renderClientIncomeTax(container) {
 // ════════════════════════════════════════════════════════════
 //  INDIVIDUAL CLIENT PORTAL — INTEGRATIONS SCREEN
 // ════════════════════════════════════════════════════════════
+
+// ── Individual portal: greeting and "Confirm your details" ──
+function cpGreeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
+const CP_FILING = [['single', 'Single'], ['married_joint', 'Married filing jointly'], ['married_separate', 'Married filing separately'], ['head_of_household', 'Head of household'], ['qualifying_surviving_spouse', 'Qualifying surviving spouse']];
+const CP_REFUND = [['direct_deposit', 'Direct deposit'], ['check', 'Paper check'], ['not_sure', 'Not sure yet']];
+window.cpConfirmOpen = async function () {
+  const c = STATE.clientRow; if (!c) return;
+  const eng = await loadActiveEngagement(c.id); const year = eng ? eng.taxYear : null;
+  const { data: rows } = await sb.from('client_tax_profiles').select('*').eq('client_id', c.id).limit(1);
+  const pr = (rows || [])[0] || {};
+  window._cfYear = year;
+  const lab = 'font-size:12px;font-weight:600;display:block;margin-bottom:4px', inp = 'width:100%;box-sizing:border-box;min-width:0';
+  const opt = (list, cur, none) => `<option value="">${none}</option>` + list.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('');
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'cp-confirm';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:600px"><div class="modal-header"><h3>Confirm your details${year ? ' — ' + esc(year) : ''}</h3><button class="modal-close" onclick="closeModal('cp-confirm')" aria-label="Close">×</button></div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:#6b7a8f;margin:0 0 14px">Check that everything is right and fix anything that changed. <b>Please do not enter Social Security or bank account numbers here.</b> We will ask for those in a secure way.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin-bottom:12px">
+        <div><label style="${lab}">Full legal name *</label><input id="cf-name" class="input" style="${inp}" maxlength="150" value="${esc(pr.legal_name || c.full_name || '')}"></div>
+        <div><label style="${lab}">Phone</label><input id="cf-phone" class="input" style="${inp}" maxlength="40" value="${esc(pr.phone || c.phone || '')}"></div>
+        <div style="grid-column:1/-1"><label style="${lab}">Mailing address *</label><input id="cf-address" class="input" style="${inp}" maxlength="300" placeholder="Street, city, state, ZIP" value="${esc(pr.address || c.address || '')}"></div>
+        <div><label style="${lab}">State you live in</label><input id="cf-state" class="input" style="${inp}" maxlength="40" value="${esc(pr.state || c.state || '')}"></div>
+        <div><label style="${lab}">Filing status *</label><select id="cf-filing" class="input" style="${inp}">${opt(CP_FILING, pr.filing_status, 'Choose…')}</select></div>
+        <div><label style="${lab}">How do you want a refund paid?</label><select id="cf-refund" class="input" style="${inp}">${opt(CP_REFUND, pr.refund_method, 'Choose…')}</select></div></div>
+      <div style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:13px">Dependents (children or others you support)</b><button type="button" class="btn" onclick="cpDepAdd()" style="background:#fff;color:#1d4ed8;border:1px solid #cdd5df;padding:4px 10px;font-size:12px">+ Add</button></div>
+      <div id="cf-deps" style="margin-bottom:12px"></div>
+      <div style="margin-bottom:12px"><label style="${lab}">Anything else we should know? (optional)</label><textarea id="cf-notes" class="input" maxlength="1000" rows="2" style="${inp}">${esc(pr.notes || '')}</textarea></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="cf-ok" style="margin-top:3px"><span>I confirm these details are correct${year ? ' for tax year ' + esc(year) : ''}.</span></label>
+      <div id="cf-err" style="color:#dc2626;font-size:13px;margin-top:8px"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('cp-confirm')" style="background:#fff;color:#1a2535;border:1.5px solid #cdd5df">Cancel</button><button class="btn btn-primary" id="cf-save" onclick="cpConfirmSave()">Save and confirm</button></div></div>`;
+  document.body.appendChild(bd);
+  (Array.isArray(pr.dependents) ? pr.dependents : []).forEach(d => cpDepAdd(d));
+};
+window.cpDepAdd = function (d) {
+  d = d || {}; const box = document.getElementById('cf-deps'); if (!box || box.children.length >= 20) return;
+  const row = document.createElement('div'); row.className = 'cf-dep'; row.style.cssText = 'display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;margin-bottom:8px;align-items:center';
+  row.innerHTML = `<input class="input cf-dn" maxlength="100" placeholder="Name" value="${esc(d.name || '')}" style="min-width:0"><input class="input cf-dr" maxlength="60" placeholder="Relationship" value="${esc(d.relationship || '')}" style="min-width:0"><input class="input cf-dy" maxlength="4" inputmode="numeric" placeholder="Birth year" value="${esc(d.birth_year || '')}" style="min-width:0"><button type="button" aria-label="Remove" onclick="this.parentNode.remove()" style="background:none;border:0;font-size:18px;color:#6b7a8f;cursor:pointer">×</button>`;
+  box.appendChild(row);
+};
+window.cpConfirmSave = async function () {
+  const c = STATE.clientRow, g = id => document.getElementById(id), err = g('cf-err'); err.textContent = '';
+  const name = g('cf-name').value.trim(), address = g('cf-address').value.trim(), filing = g('cf-filing').value;
+  if (!name) { err.textContent = 'Please enter your full legal name.'; return; }
+  if (!address) { err.textContent = 'Please enter your mailing address.'; return; }
+  if (!filing) { err.textContent = 'Please choose your filing status.'; return; }
+  const deps = [];
+  for (const r of document.querySelectorAll('#cf-deps .cf-dep')) {
+    const n = r.querySelector('.cf-dn').value.trim(), rel = r.querySelector('.cf-dr').value.trim(), y = r.querySelector('.cf-dy').value.trim();
+    if (!n && !rel && !y) continue;
+    if (!n) { err.textContent = 'Each dependent needs a name.'; return; }
+    if (y && !/^\d{4}$/.test(y)) { err.textContent = 'Birth year must be 4 digits, like 2015.'; return; }
+    deps.push({ name: n, relationship: rel, birth_year: y });
+  }
+  if (!g('cf-ok').checked) { err.textContent = 'Please tick the box to confirm.'; return; }
+  g('cf-save').disabled = true;
+  const year = window._cfYear || null, refund = g('cf-refund').value || null;
+  const { error } = await sb.from('client_tax_profiles').upsert({ client_id: c.id, legal_name: name, phone: g('cf-phone').value.trim() || null, address, state: g('cf-state').value.trim() || null, filing_status: filing, dependents: deps, refund_method: refund, notes: g('cf-notes').value.trim() || null, confirmed_year: year, confirmed_at: new Date().toISOString() }, { onConflict: 'client_id' });
+  if (error) { g('cf-save').disabled = false; err.textContent = 'Could not save: ' + error.message; return; }
+  try {
+    const { data: { user } } = await sb.auth.getUser();
+    const fl = (CP_FILING.find(x => x[0] === filing) || [])[1] || filing, rl = (CP_REFUND.find(x => x[0] === refund) || [])[1];
+    await sb.from('client_messages').insert({ client_id: c.id, sender_role: 'client', sender_id: user?.id, read_by_staff: false, read_by_client: true,
+      body: `✅ I confirmed my tax details${year ? ' for ' + year : ''}: ${fl}, ${deps.length} dependent${deps.length === 1 ? '' : 's'}${rl ? ', refund by ' + rl.toLowerCase() : ''}.` });
+  } catch (_) { /* the profile is saved; the message is a courtesy for the firm */ }
+  closeModal('cp-confirm'); showToast('✓ Details confirmed. Thank you!', 'green');
+  if (window._cpReloadNext) await window._cpReloadNext();
+};
+
 async function renderClientIntegrations(container) {
   const c = STATE.clientRow;
   if (!c) { container.innerHTML = '<div style="padding:40px;color:#6b7a8f;text-align:center">No account linked.</div>'; return; }
@@ -2500,37 +2634,33 @@ async function renderClientIntegrations(container) {
   container.innerHTML = `
     <div style="background:#faf9f7;min-height:100%;padding:28px 28px 48px;box-sizing:border-box">
       <div style="margin-bottom:24px">
-        <h1 style="font-family:'DM Serif Display',serif;font-size:22px;color:#0f1f3d;margin:0 0 4px">Integrations</h1>
-        <p style="font-size:13px;color:#6b7a8f;margin:0">Connected apps and data sources</p>
+        <h1 style="font-family:'DM Serif Display',serif;font-size:30px;color:#0f1f3d;margin:0 0 6px">Integrations</h1>
+        <p style="font-size:15px;color:#6b7a8f;margin:0">Connect the tools you use to share tax-ready information with your preparer.</p>
       </div>
 
       ${hasRouteWorth ? `
       <!-- RouteWorth -->
-      <div style="margin-bottom:20px">
-        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">RouteWorth</div>
-        <div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;overflow:hidden">
-
-          <!-- Header -->
-          <div style="padding:18px 22px;border-bottom:1px solid #f0ede8;display:flex;align-items:center;gap:12px">
-            <div style="width:40px;height:40px;background:#0f1f3d;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0">🚗</div>
-            <div style="flex:1;min-width:0">
-              <div style="font-weight:700;font-size:14px;color:#1a2535">RouteWorth</div>
-              <div style="font-size:12px;color:#6b7a8f;margin-top:1px">Mileage tracking &amp; gig income</div>
-            </div>
-            ${connectionBadge}
-          </div>
-
-          <!-- Instructions -->
-          <div style="padding:18px 22px;border-bottom:1px solid #f0ede8">
-            <div style="font-size:13px;font-weight:600;color:#1a2535;margin-bottom:8px">${instrHeading}</div>
-            <ol style="margin:0;padding:0 0 0 18px;color:#6b7a8f;font-size:13px;line-height:1.7">
-              ${instrSteps}
-            </ol>
-          </div>
-
-          <!-- Package list (pre-rendered) -->
-          <div id="cpint-rw-pkgs"></div>
+      <div>
+      <div style="background:#fff;border:1.5px solid #3fae49;border-radius:14px;padding:22px 24px;margin-bottom:26px;display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap">
+        <svg width="46" height="52" viewBox="0 0 46 52" aria-hidden="true" style="flex-shrink:0"><circle cx="23" cy="20" r="14" fill="none" stroke="#2e9e6b" stroke-width="7"/><path d="M13 40l10 9 10-9" fill="none" stroke="#1d4ed8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div style="flex:1;min-width:220px">
+          <div style="font-size:24px;font-weight:700;color:#0f1f3d;line-height:1.15">RouteWorth</div>
+          <div style="font-size:16px;color:#1a2535;margin-top:2px">Share your driver tax package</div>
+          <div style="font-size:13px;color:#6b7a8f;margin-top:12px;line-height:1.5">Send your rideshare income, expenses, mileage, and receipts to Manrique &amp; Associates for your tax return.</div>
         </div>
+        <a href="https://routeworth.app" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#1d4ed8;color:#fff;border-radius:10px;padding:13px 22px;font-size:15px;font-weight:700;text-decoration:none;white-space:nowrap">Open RouteWorth ↗</a>
+      </div>
+
+      <div style="font-size:24px;font-weight:700;color:#0f1f3d;margin-bottom:12px">Packages received</div>
+      <div id="cpint-rw-pkgs" style="margin-bottom:22px"></div>
+
+      <!-- How to share -->
+      <div style="background:#fff;border:1px solid #e2e8ef;border-radius:14px;padding:18px 22px;margin-bottom:20px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap"><div style="font-size:14px;font-weight:700;color:#1a2535">${instrHeading}</div>${connectionBadge}</div>
+        <ol style="margin:0;padding:0 0 0 18px;color:#6b7a8f;font-size:13px;line-height:1.7">
+          ${instrSteps}
+        </ol>
+      </div>
       </div>` : `
       <!-- RouteWorth not enabled -->
       <div style="background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:28px 24px;text-align:center;margin-bottom:20px">
@@ -2550,30 +2680,23 @@ async function renderClientIntegrations(container) {
       </div>
     </div>`;
 
-  // Render package list using already-fetched pkgs (no second fetch)
+  // Packages received (cards)
   if (hasRouteWorth) {
     const el = document.getElementById('cpint-rw-pkgs');
     if (el) {
       if (!pkgs.length) {
-        el.innerHTML = `<div style="padding:18px 22px;color:#6b7a8f;font-size:13px">No packages received yet. Share your tax package from the RouteWorth app using the steps above.</div>`;
+        el.innerHTML = `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:14px;padding:20px 24px;color:#6b7a8f;font-size:14px">No packages received yet. Share your tax package from the RouteWorth app using the steps below.</div>`;
       } else {
-        el.innerHTML = `
-          <div style="padding:12px 22px 6px">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8f;margin-bottom:8px">Packages received</div>
-          </div>
-          ${pkgs.map((p, idx) => {
-            const yr = p.tax_year || '—';
-            const date = p.received_at ? new Date(p.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-            const isThisYear = taxYear && String(p.tax_year) === String(taxYear);
-            return `<div style="display:flex;align-items:center;gap:12px;padding:10px 22px;${idx < pkgs.length-1 ? 'border-bottom:1px solid #f0ede8' : 'padding-bottom:16px'}${isThisYear ? ';background:rgba(46,158,107,.04)' : ''}">
-              <span style="font-size:18px">📦</span>
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:600;font-size:13px;color:#1a2535">${yr} Tax Package</div>
-                ${date ? `<div style="font-size:11px;color:#6b7a8f;margin-top:1px">Received ${date}</div>` : ''}
-              </div>
-              <div style="background:rgba(46,158,107,.12);color:#2e9e6b;font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;white-space:nowrap">✓ Received</div>
-            </div>`;
-          }).join('')}`;
+        el.innerHTML = pkgs.map(p => {
+          const date = p.received_at ? new Date(p.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+          const reviewed = ['reviewed', 'processed', 'complete', 'completed', 'linked'].includes(String(p.status || '').toLowerCase());
+          return `<div style="display:flex;align-items:center;gap:16px;background:#fff;border:1px solid #e2e8ef;border-radius:14px;padding:16px 22px;margin-bottom:10px;flex-wrap:wrap">
+            <svg width="34" height="38" viewBox="0 0 46 52" aria-hidden="true" style="flex-shrink:0"><circle cx="23" cy="20" r="14" fill="none" stroke="#2e9e6b" stroke-width="7"/><path d="M13 40l10 9 10-9" fill="none" stroke="#1d4ed8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <div style="flex:1;min-width:180px"><div style="font-size:17px;font-weight:700;color:#0f1f3d">RouteWorth driver tax package</div>
+              <div style="font-size:13px;color:#6b7a8f;margin-top:3px">Tax year: ${esc(p.tax_year || '—')}${date ? ' &nbsp;•&nbsp; Received ' + date : ''}</div></div>
+            <span style="background:${reviewed ? 'rgba(46,158,107,.14)' : '#dcf5d0'};color:#1f6b1f;font-size:14px;font-weight:700;padding:7px 16px;border-radius:20px;white-space:nowrap">${reviewed ? '✓ Reviewed' : 'Needs review'}</span>
+          </div>`;
+        }).join('');
       }
     }
   }
