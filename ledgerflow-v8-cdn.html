@@ -6725,8 +6725,8 @@ function bkRenderAccount() {
   const files = bk.imports.filter(i => i.account_id === a.id).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
   body.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px">
-      <div><button class="btn btn-secondary" onclick="bkRenderList()">← All accounts</button> <b style="margin-left:8px;font-size:16px">${card ? '💳' : '🏦'} ${esc(a.name)}</b></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${obvious.length ? `<button class="btn btn-secondary" id="bk-all" onclick="bkMatchAll()">✨ Match all obvious (${obvious.length})</button>` : ''}<button class="btn btn-primary" onclick="bkImportOpen('${esc(a.id)}')">⬆ Import statement</button></div></div>
+      <div><button class="btn" onclick="bkRenderList()" style="background:#fff;color:#1a2535;border:1px solid #cdd5df">← All accounts</button> <b style="margin-left:8px;font-size:16px">${card ? '💳' : '🏦'} ${esc(a.name)}</b></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${obvious.length ? `<button class="btn" style="background:#fff;color:#1a2535;border:1px solid #cdd5df" id="bk-all" onclick="bkMatchAll()">✨ Match all obvious (${obvious.length})</button>` : ''}<button class="btn btn-primary" onclick="bkImportOpen('${esc(a.id)}')">⬆ Import statement</button></div></div>
     ${bkReconPanel(a)}
     <div class="card" style="padding:0"><div style="display:flex;flex-wrap:wrap;border-bottom:1px solid var(--border)">${tabBtn('review', 'To review', s.review)}${tabBtn('matched', 'Matched', s.matched)}${tabBtn('ignored', 'Ignored', s.ignored)}</div>
       <div style="overflow-x:auto">${show.length ? `<table class="data-table" style="min-width:720px"><thead><tr><th>Date</th><th>Bank description</th><th style="text-align:right">Amount</th><th>In your books</th><th></th></tr></thead><tbody>${show.map(rowHtml).join('')}</tbody></table>`
@@ -6798,7 +6798,7 @@ function bkReconPanel(a) {
   let txt;
   if (last) txt = `<b>🔒 Reconciled through ${esc(last.period_end)}</b> · ${card ? 'balance owed' : 'balance'} ${bizMoney(last.ending_balance)} · signed by ${esc(last.signed_by_email || 'the firm')} on ${esc(String(last.signed_at).slice(0, 10))}${last.note ? ` · <span style="color:var(--muted)">${esc(last.note)}</span>` : ''}`;
   else txt = `<b>Not reconciled yet.</b> <span style="color:var(--muted)">${STATE.isStaff ? 'When every line is matched or ignored, sign off against the statement balance.' : 'Your accountant signs off once your statement agrees with your books.'}</span>`;
-  const btns = STATE.isStaff ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${waiting ? `<button class="btn btn-primary" id="bk-recon-open" onclick="bkReconOpen('${esc(a.id)}')">✓ Reconcile…</button>` : ''}${last ? `<button class="btn btn-secondary bk-reopen" data-id="${esc(last.id)}" onclick="bkReopen(this.dataset.id)">Reopen last</button>` : ''}</div>` : '';
+  const btns = STATE.isStaff ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${waiting ? `<button class="btn btn-primary" id="bk-recon-open" onclick="bkReconOpen('${esc(a.id)}')">✓ Reconcile…</button>` : ''}${last ? `<button class="btn bk-reopen" style="background:#fff;color:#1a2535;border:1px solid #cdd5df" data-id="${esc(last.id)}" onclick="bkReopen(this.dataset.id)">Reopen last</button>` : ''}</div>` : '';
   return `<div class="card" style="padding:12px 16px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><div id="bk-recon-status" style="font-size:13px;min-width:0;overflow-wrap:anywhere">${txt}</div>${btns}</div>`;
 }
 window.bkReconOpen = function (acctId) {
