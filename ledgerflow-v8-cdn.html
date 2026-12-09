@@ -3292,7 +3292,7 @@ async function renderClientPortalDashboard(container) {
   };
 
   function invoiceFormHtml(inv) {
-    const items = inv?.line_items || [{ description: '', qty: 1, rate: '' }];
+    const items = bizInvoiceLines(inv);
     return `
       <div style="display:flex;flex-direction:column;gap:14px">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
@@ -6574,6 +6574,15 @@ ${STATE.isStaff ? `
   await load();
 }
 
+// Lines to show when editing an invoice. Older or imported invoices may have no line items (only a total), or use
+// quantity/unit_price names; show them so the form never opens empty and saving never wipes the amount.
+function bizInvoiceLines(inv) {
+  let items = (Array.isArray(inv?.line_items) ? inv.line_items : []).map(it => ({ ...it, qty: it.qty ?? it.quantity ?? 1, rate: it.rate ?? it.unit_price ?? '', amount: it.amount ?? ((parseFloat(it.qty ?? it.quantity ?? 1) || 0) * (parseFloat(it.rate ?? it.unit_price) || 0)) }));
+  const sub = parseFloat(inv?.subtotal);
+  if (inv && !items.length && sub > 0) items = [{ description: 'Invoice total (not itemized)', qty: 1, rate: sub, amount: sub }];
+  return items.length ? items : [{ description: '', qty: 1, rate: '', amount: '' }];
+}
+
 // ════════════════════════════════════════════════════════════
 //  DEPOSITS: where received money went, and grouping cash/checks into one bank deposit
 //  deposit_account_id = account the money landed in (bank, till, or the "Undeposited Funds" holding account)
@@ -7128,7 +7137,7 @@ window.deleteClientInvoiceFromScreen = async function(id) {
 };
 
 function clientInvoiceFormHtml(inv, autoNum) {
-  const items = inv?.line_items || [{ description: '', qty: 1, rate: '', amount: '' }];
+  const items = bizInvoiceLines(inv);
   return `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Invoice #</label>
