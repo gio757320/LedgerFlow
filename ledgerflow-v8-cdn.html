@@ -403,7 +403,8 @@ tr:hover td { background: rgba(46,158,107,.04); }
   border-bottom: 2px solid #0f1f3d;
 }
 /* phone-friendly invoice lines and item form */
-#items-modal .input{min-width:0;width:100%;box-sizing:border-box}
+#income-modal .input { min-width: 0; width: 100%; box-sizing: border-box; }
+  #items-modal .input{min-width:0;width:100%;box-sizing:border-box}
 .ci-item-row .input,.inv-item-row .input{min-width:0;width:100%;box-sizing:border-box}
 @media (max-width:520px){
   .ci-item-row{grid-template-columns:minmax(0,1fr) 52px 74px 74px 22px !important}
@@ -557,6 +558,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         </button>
         <button class="nav-item" data-screen="bizitems" id="nav-items-btn">
           <span class="icon">📦</span> Items and Inventory
+        </button>
+        <button class="nav-item" data-screen="biztransactions" id="nav-biztransactions-btn">
+          <span class="icon">🔁</span> Transactions
         </button>
         <button class="nav-item" data-screen="biztaxes" id="nav-biztaxes-btn">
           <span class="icon">🧮</span> Sales Tax
@@ -1200,7 +1204,7 @@ function showApp() {
   document.getElementById('nav-accounts-btn').hidden = !STATE.isStaff;
   document.getElementById('nav-invoices-btn').hidden = STATE.isStaff;
   // Staff reach Customers/Vendors for the selected client (hidden until a client is picked)
-  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
+  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
   document.getElementById('nav-income-btn').hidden = false; // visible to both staff and clients
   // nav-accounts-btn is always visible (chart of accounts — shared screen)
 
@@ -1262,6 +1266,8 @@ function showApp() {
     if (itemsBtn) itemsBtn.hidden = !isBusiness;
     const salesTaxBtn = document.getElementById('nav-biztaxes-btn');
     if (salesTaxBtn) salesTaxBtn.hidden = !isBusiness;
+    const txnBtn = document.getElementById('nav-biztransactions-btn');
+    if (txnBtn) txnBtn.hidden = !isBusiness;
     const incomeBtn = document.getElementById('nav-income-btn');
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
     const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
@@ -1316,7 +1322,7 @@ function showApp() {
 
     // Partners / extra logins only see documents shared with them
     if (STATE.isMember) {
-      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
+      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
         .forEach(id => { const b = document.getElementById(id); if (b) b.hidden = true; });
       if (!isBusiness && cpTaxBtn) cpTaxBtn.hidden = false;
     }
@@ -1499,7 +1505,10 @@ function renderScreen(screen) {
     case 'bizemployees':
       renderEmployees(container);
       break;
-    case 'bizbank': case 'biztransactions':
+    case 'biztransactions':
+      renderTransactions(container);
+      break;
+    case 'bizbank':
       renderBizComingSoon(container, screen);
       break;
     default:
@@ -2684,12 +2693,16 @@ async function renderBizCharts(c) {
   const todayStr = `${Y}-${String(curMonth + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   let inc, exp, invs, accts, lines;
   try {
-    [inc, exp, invs, accts] = await Promise.all([
+    let paidInv;
+    [inc, exp, invs, accts, paidInv] = await Promise.all([
       bizFetchAll(() => sb.from('income').select('id,income_date,amount').eq('client_id', c.id).gte('income_date', `${Y - 1}-01-01`).order('id')),
       bizFetchAll(() => sb.from('expenses').select('id,expense_date,amount,category').eq('client_id', c.id).gte('expense_date', `${Y - 1}-01-01`).order('id')),
       bizFetchAll(() => sb.from('client_invoices').select('id,customer_name,total,due_date,status').eq('client_id', c.id).eq('status', 'sent').order('id')),
-      sb.from('accounts').select('id,account_number,name,type,subtype').eq('client_id', c.id).in('subtype', ['cash', 'credit_card']).order('account_number').then(r => r.data || [])
+      sb.from('accounts').select('id,account_number,name,type,subtype').eq('client_id', c.id).in('subtype', ['cash', 'credit_card']).order('account_number').then(r => r.data || []),
+      bizFetchAll(() => sb.from('client_invoices').select('id,issue_date,paid_at,subtotal').eq('client_id', c.id).eq('status', 'paid').order('id'))
     ]);
+    // Paid invoices count as income (amount before sales tax), same rule as the Transactions page
+    inc = inc.concat(paidInv.map(i => ({ id: 'inv-' + i.id, income_date: bizInvoiceIncomeDate(i), amount: i.subtotal })).filter(r => r.income_date >= `${Y - 1}-01-01`));
     const ids = accts.map(a => a.id);
     lines = ids.length
       ? await bizFetchAll(() => sb.from('journal_lines').select('id,account_id,debit,credit,journal_entries!inner(status)').in('account_id', ids).eq('journal_entries.status', 'posted').order('id'))
@@ -2817,7 +2830,6 @@ async function renderBizCharts(c) {
 // ── Business client menu: sections that are planned but not built yet ──
 const BIZ_SOON = {
   bizbank: { icon: '🏦', title: 'Bank and Credit Cards', text: 'Connect or import your bank and credit card activity, see balances, and match each line to an expense or deposit.', next: [] },
-  biztransactions: { icon: '🔁', title: 'Transactions', text: 'One list of all your money in and out: bank, credit card, invoices and bills, with search and filters.', next: [['Open income entries', 'income'], ['Open expenses', 'expenses']] },
 };
 function renderBizComingSoon(container, key) {
   const d = BIZ_SOON[key];
@@ -5019,7 +5031,7 @@ function updateClientDropdown() {
   if (STATE.isStaff) {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
-    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
   }
 
   const want = STATE.selectedClientId || '';
@@ -5117,6 +5129,7 @@ async function renderAccounts(container) {
 //  EXPENSES
 // ════════════════════════════════════════════════════════════
 async function renderExpenses(container) {
+  if (STATE.currentScreen === 'biztransactions') return renderTransactions(container);
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
@@ -6555,6 +6568,142 @@ ${STATE.isStaff ? `
   await load();
 }
 
+// ════════════════════════════════════════════════════════════
+//  TRANSACTIONS: one list of money in (income + paid invoices) and money out (expenses)
+//  Paid invoices count at their amount BEFORE sales tax (the tax is shown as a note) so totals match the dashboard.
+// ════════════════════════════════════════════════════════════
+function bizInvoiceIncomeDate(inv) {
+  if (inv.paid_at) { const d = new Date(inv.paid_at); if (!isNaN(d)) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+  return String(inv.issue_date || '').slice(0, 10);
+}
+function txnCsvCell(v) {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;           // stop spreadsheet formulas
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+async function renderTransactions(container) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  if (!clientId) { container.innerHTML = pageShell('Transactions', '', '', `<div class="empty"><div class="empty-icon">🔁</div>No client selected.</div>`); return; }
+  bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
+  const addBtns = `<button class="btn btn-secondary" onclick="txnAddIncome()">+ Income</button> <button class="btn btn-secondary" onclick="txnAddExpense()">+ Expense</button>`;
+  const prevFilters = window._txnFilters || { range: 'year', type: 'all', cat: '', q: '', from: '', to: '' };
+  container.innerHTML = pageShell('Transactions', STATE.isStaff ? selectedClientName() : 'All the money coming in and going out of your business.', addBtns, `
+    <div id="tn-summary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px">
+      <select id="tn-range" class="input" style="width:auto;min-width:0;max-width:170px" onchange="txnFilter()">
+        <option value="month">This month</option><option value="lastmonth">Last month</option><option value="quarter">This quarter</option>
+        <option value="year">This year</option><option value="lastyear">Last year</option><option value="all">All time</option><option value="custom">Pick dates…</option></select>
+      <span id="tn-custom" style="display:none;gap:6px;align-items:center"><input id="tn-from" type="date" class="input" style="width:auto;min-width:0" onchange="txnFilter()"> to <input id="tn-to" type="date" class="input" style="width:auto;min-width:0" onchange="txnFilter()"></span>
+      <select id="tn-type" class="input" style="width:auto;min-width:0;max-width:150px" onchange="txnFilter()"><option value="all">In and out</option><option value="in">Money in</option><option value="out">Money out</option></select>
+      <select id="tn-cat" class="input" style="width:auto;min-width:0;max-width:190px" onchange="txnFilter()"><option value="">All categories</option></select>
+      <input id="tn-q" class="input" placeholder="🔍 Search…" style="flex:1 1 160px;min-width:0;max-width:260px" oninput="txnFilter()">
+      <button class="btn btn-secondary" style="margin-left:auto" onclick="txnExport()">⬇ Download spreadsheet</button>
+    </div>
+    <div class="card" style="padding:0"><div id="tn-list" style="overflow-x:auto"><div class="loading-block"><span class="spinner"></span> Loading…</div></div></div>
+    <div id="tn-more" style="text-align:center;margin:14px 0"></div>
+    <div id="income-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px">
+      <div style="background:var(--surface);border-radius:12px;width:100%;max-width:560px;max-height:90vh;overflow-y:auto">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid var(--border)">
+          <div style="font-weight:700;font-size:16px" id="income-modal-title">Add Income</div>
+          <button onclick="document.getElementById('income-modal').hidden=true" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button>
+        </div>
+        <div style="padding:24px" id="income-modal-body"></div>
+      </div>
+    </div>`);
+  document.getElementById('tn-range').value = prevFilters.range; document.getElementById('tn-type').value = prevFilters.type;
+  document.getElementById('tn-q').value = prevFilters.q; document.getElementById('tn-from').value = prevFilters.from; document.getElementById('tn-to').value = prevFilters.to;
+
+  let inc, exp, paid, accts;
+  try {
+    [inc, exp, paid, accts] = await Promise.all([
+      bizFetchAll(() => sb.from('income').select('*').eq('client_id', clientId).order('id')),
+      bizFetchAll(() => sb.from('expenses').select('*').eq('client_id', clientId).order('id')),
+      bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,customer_name,issue_date,paid_at,subtotal,tax_amount,total,payment_method,status').eq('client_id', clientId).eq('status', 'paid').order('id')),
+      sb.from('accounts').select('id,account_number,name,type').eq('client_id', clientId).eq('is_active', true).order('account_number').then(r => r.data || [])
+    ]);
+  } catch (e) {
+    console.error(e); document.getElementById('tn-list').innerHTML = `<div class="alert alert-red" style="margin:20px">Could not load transactions. Please refresh in a moment.</div>`; return;
+  }
+  window._expenseAccounts = accts.filter(a => a.type === 'Expense'); window._incomeAccounts = accts.map(a => Object.assign({ account_type: a.type }, a)); window._incomeClientId = clientId;
+
+  const rows = [];
+  inc.forEach(r => rows.push({ dir: 'in', src: 'income', id: r.id, date: String(r.income_date || ''), name: r.source || 'Income', cat: r.category || '', method: r.payment_method || '', amount: parseFloat(r.amount || 0), status: r.status, ref: r.reference || '', notes: r.notes || '', raw: r }));
+  paid.forEach(i => rows.push({ dir: 'in', src: 'invoice', id: i.id, date: bizInvoiceIncomeDate(i), name: `Invoice ${i.invoice_number} · ${i.customer_name || ''}`, cat: 'Sales (invoice)', method: i.payment_method || '', amount: parseFloat(i.subtotal || 0), tax: parseFloat(i.tax_amount || 0), status: 'paid', ref: i.invoice_number, notes: '', raw: i }));
+  exp.forEach(e => rows.push({ dir: 'out', src: 'expense', id: e.id, date: String(e.expense_date || ''), name: e.merchant || 'Expense', cat: e.category || '', method: e.payment_method || '', amount: parseFloat(e.amount || 0), status: e.status, ref: e.reference || '', notes: e.notes || '', raw: e }));
+  rows.sort((a, b) => (b.date.localeCompare(a.date)) || String(b.id).localeCompare(String(a.id)));
+  window._txnRows = rows;
+  const cats = [...new Set(rows.map(r => r.cat).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  document.getElementById('tn-cat').innerHTML = `<option value="">All categories</option>` + cats.map(c => `<option>${esc(c)}</option>`).join('');
+  document.getElementById('tn-cat').value = cats.includes(prevFilters.cat) ? prevFilters.cat : '';
+  window._txnShown = 100;
+  txnFilter(true);
+}
+function txnRange(f) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), p = n => String(n).padStart(2, '0');
+  const ymd = (yy, mm, dd) => `${yy}-${p(mm + 1)}-${p(dd)}`;
+  const last = (yy, mm) => new Date(yy, mm + 1, 0).getDate();
+  if (f === 'month') return [ymd(y, m, 1), ymd(y, m, last(y, m))];
+  if (f === 'lastmonth') { const d = new Date(y, m - 1, 1); return [ymd(d.getFullYear(), d.getMonth(), 1), ymd(d.getFullYear(), d.getMonth(), last(d.getFullYear(), d.getMonth()))]; }
+  if (f === 'quarter') { const q = Math.floor(m / 3) * 3; return [ymd(y, q, 1), ymd(y, q + 2, last(y, q + 2))]; }
+  if (f === 'year') return [`${y}-01-01`, `${y}-12-31`];
+  if (f === 'lastyear') return [`${y - 1}-01-01`, `${y - 1}-12-31`];
+  if (f === 'custom') return [document.getElementById('tn-from').value || '0000-01-01', document.getElementById('tn-to').value || '9999-12-31'];
+  return ['0000-01-01', '9999-12-31'];
+}
+function txnFiltered() {
+  const range = document.getElementById('tn-range').value, type = document.getElementById('tn-type').value, cat = document.getElementById('tn-cat').value, q = document.getElementById('tn-q').value.toLowerCase().trim();
+  const [from, to] = txnRange(range);
+  return (window._txnRows || []).filter(r => r.date >= from && r.date <= to && (type === 'all' || r.dir === type) && (!cat || r.cat === cat) &&
+    (!q || [r.name, r.cat, r.ref, r.notes, r.method].some(v => String(v || '').toLowerCase().includes(q))));
+}
+window.txnFilter = function (keepPaging) {
+  if (!document.getElementById('tn-range')) return;
+  const range = document.getElementById('tn-range').value;
+  document.getElementById('tn-custom').style.display = range === 'custom' ? 'inline-flex' : 'none';
+  window._txnFilters = { range, type: document.getElementById('tn-type').value, cat: document.getElementById('tn-cat').value, q: document.getElementById('tn-q').value, from: document.getElementById('tn-from').value, to: document.getElementById('tn-to').value };
+  if (keepPaging !== true) window._txnShown = 100;
+  const rows = txnFiltered();
+  const money = n => bizMoney(n);
+  const inTotal = rows.filter(r => r.dir === 'in').reduce((t, r) => t + r.amount, 0), outTotal = rows.filter(r => r.dir === 'out').reduce((t, r) => t + r.amount, 0);
+  const tile = (l, v, c) => `<div style="flex:1 1 140px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px"><div style="font-size:11px;color:var(--muted)">${l}</div><div style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:${c || 'var(--text)'}">${v}</div></div>`;
+  document.getElementById('tn-summary').innerHTML = tile('Money in (income)', money(inTotal), '#2f7d4f') + tile('Money out (expenses)', money(outTotal), '#c27a2c') + tile('Net', money(inTotal - outTotal), inTotal - outTotal < 0 ? '#b03a3a' : 'var(--text)') + tile('Transactions', rows.length);
+  const list = document.getElementById('tn-list');
+  if (!rows.length) { list.innerHTML = `<div class="empty" style="padding:36px 20px"><div class="empty-icon">🔁</div>${(window._txnRows || []).length ? 'Nothing matches these filters.' : 'No transactions yet. Add income or an expense above, or mark an invoice as paid.'}</div>`; document.getElementById('tn-more').innerHTML = ''; return; }
+  const shown = rows.slice(0, window._txnShown);
+  const sc = { approved: 'var(--green)', reviewed: 'var(--navy)', pending: 'var(--gold)', paid: 'var(--green)' };
+  const btn = 'background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px';
+  list.innerHTML = `<table class="data-table" style="min-width:640px"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>` + shown.map((r, i) => {
+    const can = r.src === 'invoice' ? false : (STATE.isStaff || r.status === 'pending');
+    const act = r.src === 'invoice' ? `<button onclick="navigateTo('invoices')" style="${btn};font-size:11px;color:var(--navy)" title="Open in Sales">Open in Sales</button>`
+      : can ? `<button onclick="txnEdit('${esc(r.src)}','${esc(r.id)}')" style="${btn}" title="Edit">✏️</button><button onclick="txnDelete('${esc(r.src)}','${esc(r.id)}')" style="${btn};color:var(--red)" title="Delete">🗑</button>`
+      : `<span style="font-size:11px;color:var(--muted)">locked</span>`;
+    return `<tr><td style="white-space:nowrap;font-size:12px">${esc(r.date)}</td>
+      <td style="font-weight:500;overflow-wrap:anywhere">${esc(r.name)}${r.tax > 0 ? `<div style="font-size:11px;font-weight:400;color:var(--muted)">+ ${money(r.tax)} sales tax (not counted as income)</div>` : ''}${r.notes ? `<div style="font-size:11px;font-weight:400;color:var(--muted)">${esc(r.notes)}</div>` : ''}</td>
+      <td style="font-size:12px;color:var(--muted)">${esc(r.cat)}</td>
+      <td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:${r.dir === 'in' ? 'var(--green)' : 'var(--text)'}">${r.dir === 'in' ? '+' : '−'}${money(r.amount)}</td>
+      <td><span style="font-size:11px;font-weight:700;color:${sc[r.status] || 'var(--muted)'}">● ${esc(r.status || '')}</span></td>
+      <td style="white-space:nowrap">${act}</td></tr>`;
+  }).join('') + `</tbody></table>`;
+  document.getElementById('tn-more').innerHTML = rows.length > shown.length ? `<button class="btn btn-secondary" onclick="window._txnShown+=100;txnFilter(true)">Show more (${rows.length - shown.length} left)</button>` : (rows.length > 100 ? `<span style="font-size:12px;color:var(--muted)">All ${rows.length} shown</span>` : '');
+};
+window.txnAddIncome = function () { openIncomeModal(); };
+window.txnAddExpense = function () { openExpenseModal(); };
+window.txnEdit = function (src, id) {
+  const r = (window._txnRows || []).find(x => x.src === src && x.id === id); if (!r) return;
+  if (src === 'income') openIncomeModal(id); else openExpenseModal(r.raw);
+};
+window.txnDelete = function (src, id) { if (src === 'income') deleteIncome(id); else deleteExpense(id); };
+window.txnExport = function () {
+  const rows = txnFiltered();
+  const head = ['Date', 'Type', 'Description', 'Category', 'Amount', 'Sales tax (invoices)', 'Payment method', 'Reference', 'Status', 'Notes'];
+  const lines = [head.map(txnCsvCell).join(',')].concat(rows.map(r => [r.date, r.dir === 'in' ? 'Money in' : 'Money out', r.name, r.cat, (r.dir === 'in' ? '' : '-') + r.amount.toFixed(2), r.tax ? r.tax.toFixed(2) : '', r.method, r.ref, r.status, r.notes].map(txnCsvCell).join(',')));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  const name = (STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || 'business')).replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-') || 'business';
+  a.download = `Transactions-${name}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+};
+
 // ── Pick a customer (invoices) or vendor (expenses) from the list, or add a new one on the spot ──
 window._bizCustomers = []; window._bizVendors = [];
 async function bizLoadPeople(clientId) {
@@ -6973,6 +7122,7 @@ const INCOME_CATEGORIES = [
 ];
 
 async function renderIncome(container) {
+  if (STATE.currentScreen === 'biztransactions') return renderTransactions(container);
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const addBtn = `<button class="btn btn-secondary" onclick="openIncomeModal()">+ Add Income</button>`;
@@ -7099,7 +7249,7 @@ window.openIncomeModal = async function(id) {
 function incomeFormHtml(r) {
   const accts = (window._incomeAccounts||[]).filter(a => ['Revenue','Asset','Income'].includes(a.type || a.account_type));
   return `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Date *</label>
         <input id="inc-date" class="input" type="date" value="${esc(r?.income_date || new Date().toISOString().slice(0,10))}"></div>
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Amount *</label>
@@ -7107,7 +7257,7 @@ function incomeFormHtml(r) {
     </div>
     <div style="margin-bottom:12px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Source / Customer *</label>
       <input id="inc-source" class="input" value="${esc(r?.source||'')}" placeholder="Who paid you?"></div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Category *</label>
         <select id="inc-category" class="input">
           ${INCOME_CATEGORIES.map(c=>`<option value="${c}" ${(r?.category||'')==c?'selected':''}>${c}</option>`).join('')}
@@ -7118,7 +7268,7 @@ function incomeFormHtml(r) {
           ${accts.map(a=>`<option value="${a.id}" ${r?.account_id===a.id?'selected':''}>${esc(a.name||a.account_name)}</option>`).join('')}
         </select></div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Payment Method</label>
         <select id="inc-payment" class="input">
           <option value="">— Select —</option>
