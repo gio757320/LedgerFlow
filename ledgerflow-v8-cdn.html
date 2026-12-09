@@ -192,7 +192,10 @@ body.client-portal #nav-client-footer .cp-firm-sub   { color: #6b7a8f; }
 /* Client portal page-header: hide the navy header; compact portal header takes its place */
 body.client-portal .page-header { display: block !important; background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 20px 28px 0 !important; min-height: 0 !important; }
 body.client-portal .page-header .page-title { color: #1a2535 !important; font-size: 22px; font-weight: 700; }
-body.client-portal .page-header .page-sub { color: #6b7a8f !important; font-size: 13px; }
+body.client-portal .page-header .page-header-top { flex-wrap: wrap; gap: 10px; }
+  body.client-portal .page-header .page-actions { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+  body.client-portal #main .btn-secondary, body.client-portal .modal .btn-secondary { background: #fff; color: #1a2535; border: 1px solid #cdd5df; }
+  body.client-portal .page-header .page-sub { color: #6b7a8f !important; font-size: 13px; }
 body.client-portal .page-header .page-actions .btn-secondary { background: #2f5fd6; color: #fff; border-color: #2f5fd6; }
 @media (max-width: 600px) { body.client-portal .page-header { padding: 14px 16px 0 !important; } .page-header-top { flex-wrap: wrap; } }
 /* Client portal: hide the navy topbar — compact sticky header takes its place */
@@ -403,7 +406,7 @@ tr:hover td { background: rgba(46,158,107,.04); }
   border-bottom: 2px solid #0f1f3d;
 }
 /* phone-friendly invoice lines and item form */
-#income-modal .input { min-width: 0; width: 100%; box-sizing: border-box; }
+#income-modal .input, #dep-modal .input, #dp-ask .input { min-width: 0; width: 100%; box-sizing: border-box; }
   #items-modal .input{min-width:0;width:100%;box-sizing:border-box}
 .ci-item-row .input,.inv-item-row .input{min-width:0;width:100%;box-sizing:border-box}
 @media (max-width:520px){
@@ -2695,13 +2698,14 @@ async function renderBizCharts(c) {
   try {
     let paidInv;
     [inc, exp, invs, accts, paidInv] = await Promise.all([
-      bizFetchAll(() => sb.from('income').select('id,income_date,amount').eq('client_id', c.id).gte('income_date', `${Y - 1}-01-01`).order('id')),
+      bizFetchAll(() => sb.from('income').select('id,income_date,amount,notes,reference').eq('client_id', c.id).gte('income_date', `${Y - 1}-01-01`).order('id')),
       bizFetchAll(() => sb.from('expenses').select('id,expense_date,amount,category').eq('client_id', c.id).gte('expense_date', `${Y - 1}-01-01`).order('id')),
       bizFetchAll(() => sb.from('client_invoices').select('id,customer_name,total,due_date,status').eq('client_id', c.id).eq('status', 'sent').order('id')),
       sb.from('accounts').select('id,account_number,name,type,subtype').eq('client_id', c.id).in('subtype', ['cash', 'credit_card']).order('account_number').then(r => r.data || []),
-      bizFetchAll(() => sb.from('client_invoices').select('id,issue_date,paid_at,subtotal').eq('client_id', c.id).eq('status', 'paid').order('id'))
+      bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,issue_date,paid_at,subtotal').eq('client_id', c.id).eq('status', 'paid').order('id'))
     ]);
     // Paid invoices count as income (amount before sales tax), same rule as the Transactions page
+    { const nums = new Set(paidInv.map(i => i.invoice_number)); inc = inc.filter(r => !(String(r.notes || '').startsWith('Auto-recorded from Invoice') && nums.has(r.reference))); }  // old auto entries duplicate the paid invoice
     inc = inc.concat(paidInv.map(i => ({ id: 'inv-' + i.id, income_date: bizInvoiceIncomeDate(i), amount: i.subtotal })).filter(r => r.income_date >= `${Y - 1}-01-01`));
     const ids = accts.map(a => a.id);
     lines = ids.length
@@ -3486,15 +3490,17 @@ async function renderClientPortalDashboard(container) {
   };
 
   window.markInvoicePaid = async function(invId) {
-    if (!confirm('Mark this invoice as paid? A revenue journal entry will be posted automatically.')) return;
-
     // 1. Fetch the invoice
     const { data: inv, error: invErr } = await sb.from('client_invoices').select('*').eq('id', invId).single();
     if (invErr || !inv) { alert('Could not load invoice: ' + (invErr?.message || 'not found')); return; }
+    const ask = await bizAskDeposit(inv.client_id, inv.payment_method, 'Mark invoice ' + (inv.invoice_number || '') + ' as paid');
+    if (!ask) return;
+    let depAcct;
+    try { depAcct = await bizResolveDeposit(ask.value, inv.client_id); } catch (e) { alert(e.message); return; }
 
-    // 2. Mark paid
+    // 2. Mark paid (a revenue journal entry is posted below)
     const { error: updErr } = await sb.from('client_invoices')
-      .update({ status: 'paid', paid_at: new Date().toISOString() })
+      .update({ status: 'paid', paid_at: new Date().toISOString(), deposit_account_id: depAcct })
       .eq('id', invId);
     if (updErr) { alert('Error marking paid: ' + updErr.message); return; }
 
@@ -6569,6 +6575,171 @@ ${STATE.isStaff ? `
 }
 
 // ════════════════════════════════════════════════════════════
+//  DEPOSITS: where received money went, and grouping cash/checks into one bank deposit
+//  deposit_account_id = account the money landed in (bank, till, or the "Undeposited Funds" holding account)
+//  Payments sitting in the holding account are later grouped by "Record a deposit" (database function record_deposit)
+// ════════════════════════════════════════════════════════════
+window._depAccts = { clientId: null, hold: null, banks: [] };
+async function bizLoadDepositAccounts(clientId) {
+  const { data } = await sb.from('accounts').select('id,account_number,name,type,subtype').eq('client_id', clientId).eq('type', 'Asset').eq('is_active', true).in('subtype', ['cash', 'bank', 'undeposited_funds']).order('account_number');
+  const rows = data || [];
+  window._depAccts = { clientId, hold: (rows.find(a => a.subtype === 'undeposited_funds') || {}).id || null, banks: rows.filter(a => a.subtype !== 'undeposited_funds') };
+}
+async function bizHoldAccountId(clientId) {
+  if (window._depAccts.clientId === clientId && window._depAccts.hold) return window._depAccts.hold;
+  const { data, error } = await sb.rpc('ensure_undeposited_account', { p_client: clientId });
+  if (error || !data) throw new Error(error?.message || 'Could not set up the not-yet-deposited account');
+  window._depAccts.clientId = clientId; window._depAccts.hold = data; return data;
+}
+async function bizResolveDeposit(val, clientId) {      // '' -> none, '__hold__' -> holding account, else the account id
+  if (!val) return null;
+  if (val === '__hold__') return await bizHoldAccountId(clientId);
+  return val;
+}
+function bizDefaultDeposit(payMethod) {
+  if (/^(cash|check)$/i.test(payMethod || '')) return '__hold__';
+  const b = window._depAccts.banks;
+  const pick = b.find(a => a.subtype === 'bank') || b.find(a => !/petty|cash on hand/i.test(a.name || '') && !/^cash$/i.test(a.name || '')) || b[0];
+  return pick ? pick.id : '__hold__';
+}
+function bizDepositSelectHtml(id, selected, extraAttrs) {
+  const { hold, banks } = window._depAccts;
+  const sel = selected && selected === hold ? '__hold__' : (selected || '');
+  return `<select id="${id}" class="input" ${extraAttrs || ''}><option value="">— Choose —</option>` +
+    banks.map(a => `<option value="${esc(a.id)}" ${sel === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('') +
+    `<option value="__hold__" ${sel === '__hold__' ? 'selected' : ''}>💵 Cash &amp; checks on hand — not yet deposited</option></select>`;
+}
+// small pop-up used when an invoice is marked paid: resolves { value } or null (cancelled)
+function bizAskDeposit(clientId, payMethod, title) {
+  return new Promise(async resolve => {
+    try { await bizLoadDepositAccounts(clientId); } catch (e) { resolve({ value: '' }); return; }
+    const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'dp-ask';
+    bd.innerHTML = `<div class="modal" role="dialog" style="max-width:440px">
+      <div class="modal-header"><h3>${esc(title)}</h3><button class="modal-close" id="dp-ask-x" aria-label="Close">×</button></div>
+      <div class="modal-body">
+        <p style="font-size:13px;color:var(--muted);margin:0 0 12px">Where did the money go? This is what lets the bank statement match later.</p>
+        <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Deposited to *</label>
+        ${bizDepositSelectHtml('dp-ask-sel', bizDefaultDeposit(payMethod))}
+        <div id="dp-ask-err" style="color:var(--red);font-size:13px;margin-top:8px"></div>
+      </div>
+      <div class="modal-footer"><button class="btn" id="dp-ask-cancel" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button>
+        <button class="btn btn-primary" id="dp-ask-ok">Mark as paid</button></div></div>`;
+    document.body.appendChild(bd);
+    const done = v => { bd.remove(); resolve(v); };
+    document.getElementById('dp-ask-x').onclick = document.getElementById('dp-ask-cancel').onclick = () => done(null);
+    document.getElementById('dp-ask-ok').onclick = () => {
+      const v = document.getElementById('dp-ask-sel').value;
+      if (!v) { document.getElementById('dp-ask-err').textContent = 'Please choose where the money went.'; return; }
+      done({ value: v });
+    };
+  });
+}
+
+// ── Record a deposit ──
+window.depOpenNew = async function () {
+  const clientId = window._incomeClientId; if (!clientId) return;
+  try { await bizLoadDepositAccounts(clientId); } catch (e) { alert('Could not load accounts.'); return; }
+  const { hold, banks } = window._depAccts;
+  let inc = [], invs = [];
+  if (hold) {
+    [inc, invs] = await Promise.all([
+      bizFetchAll(() => sb.from('income').select('id,income_date,source,amount,payment_method,reference').eq('client_id', clientId).eq('deposit_account_id', hold).is('deposit_id', null).order('id')),
+      bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,customer_name,paid_at,issue_date,total,payment_method').eq('client_id', clientId).eq('status', 'paid').eq('deposit_account_id', hold).is('deposit_id', null).order('id'))
+    ]);
+  }
+  const items = inc.map(r => ({ kind: 'i', id: r.id, date: String(r.income_date || ''), name: r.source || 'Income', method: r.payment_method || '', amt: parseFloat(r.amount || 0) }))
+    .concat(invs.map(v => ({ kind: 'v', id: v.id, date: bizInvoiceIncomeDate(v), name: `Invoice ${v.invoice_number} · ${v.customer_name || ''}`, method: v.payment_method || '', amt: parseFloat(v.total || 0) })))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const bankChoices = banks.filter(a => !/petty|cash on hand/i.test(a.name || ''));
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'dep-modal';
+  const today = new Date().toISOString().slice(0, 10);
+  const lab = 'font-size:12px;font-weight:600;display:block;margin-bottom:4px';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:560px">
+    <div class="modal-header"><h3>🏦 Record a deposit</h3><button class="modal-close" onclick="closeModal('dep-modal')" aria-label="Close">×</button></div>
+    <div class="modal-body">${!items.length ? `<div class="empty" style="padding:24px 10px">Nothing is waiting to be deposited.<br><span style="font-size:12px;color:var(--muted)">Cash and checks you mark “not yet deposited” show up here.</span></div>` : `
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px">
+        <div><label style="${lab}">Bank account *</label><select id="dep-acct" class="input"><option value="">— Choose —</option>${bankChoices.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></div>
+        <div><label style="${lab}">Deposit date *</label><input id="dep-date" class="input" type="date" value="${today}"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><label style="${lab};margin:0">Which payments were in this deposit?</label>
+        <label style="font-size:12px;cursor:pointer"><input type="checkbox" id="dep-all" checked onchange="depToggleAll(this.checked)"> Select all</label></div>
+      <div style="border:1px solid var(--border);border-radius:8px;max-height:240px;overflow-y:auto;margin-bottom:12px">${items.map(it => `
+        <label style="display:flex;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px;cursor:pointer">
+          <input type="checkbox" class="dep-item" data-kind="${it.kind}" data-id="${esc(it.id)}" data-amt="${it.amt}" checked onchange="depRecalc()">
+          <span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(it.name)}<span style="display:block;font-size:11px;color:var(--muted)">${esc(it.date)}${it.method ? ' · ' + esc(it.method) : ''}</span></span>
+          <b style="font-variant-numeric:tabular-nums">${bizMoney(it.amt)}</b></label>`).join('')}</div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:8px">
+        <div><label style="${lab}">Fee taken out (card payouts only)</label><input id="dep-fee" class="input" type="number" min="0" step="0.01" placeholder="0.00" oninput="depRecalc()"></div>
+        <div><label style="${lab}">Reference (optional)</label><input id="dep-ref" class="input" placeholder="Deposit slip #"></div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:8px">
+        Payments selected: <b id="dep-gross">$0.00</b> · Fee: <b id="dep-feeshow">$0.00</b><br>
+        <span style="color:var(--muted)">The bank statement should show:</span> <b id="dep-net" style="font-size:16px">$0.00</b></div>
+      <div><label style="${lab}">Notes (optional)</label><input id="dep-notes" class="input"></div>`}
+      <div id="dep-err" style="color:var(--red);font-size:13px;margin-top:8px"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('dep-modal')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button>
+      ${items.length ? `<button class="btn btn-primary" id="dep-save" onclick="depSave()">🏦 Save deposit</button>` : ''}</div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('dep-modal'); });
+  if (bankChoices.length === 1) document.getElementById('dep-acct').value = bankChoices[0].id;
+  if (items.length) depRecalc();
+};
+window.depToggleAll = function (on) { document.querySelectorAll('#dep-modal .dep-item').forEach(c => { c.checked = on; }); depRecalc(); };
+window.depRecalc = function () {
+  const boxes = [...document.querySelectorAll('#dep-modal .dep-item')], on = boxes.filter(b => b.checked);
+  const gross = on.reduce((t, b) => t + parseFloat(b.dataset.amt || 0), 0);
+  const fee = Math.max(0, parseFloat(document.getElementById('dep-fee')?.value) || 0);
+  const all = document.getElementById('dep-all'); if (all) all.checked = on.length === boxes.length;
+  document.getElementById('dep-gross').textContent = bizMoney(gross); document.getElementById('dep-feeshow').textContent = bizMoney(fee);
+  document.getElementById('dep-net').textContent = bizMoney(gross - fee);
+};
+window.depSave = async function () {
+  const err = document.getElementById('dep-err'); err.textContent = '';
+  const clientId = window._incomeClientId;
+  const acct = document.getElementById('dep-acct').value, date = document.getElementById('dep-date').value;
+  const on = [...document.querySelectorAll('#dep-modal .dep-item')].filter(b => b.checked);
+  const fee = Math.max(0, parseFloat(document.getElementById('dep-fee').value) || 0);
+  const gross = on.reduce((t, b) => t + parseFloat(b.dataset.amt || 0), 0);
+  if (!acct) { err.textContent = 'Choose the bank account.'; return; }
+  if (!date) { err.textContent = 'Enter the deposit date.'; return; }
+  if (!on.length) { err.textContent = 'Choose at least one payment.'; return; }
+  if (fee > gross) { err.textContent = 'The fee cannot be more than the payments.'; return; }
+  const btn = document.getElementById('dep-save'); btn.disabled = true;
+  const { error } = await sb.rpc('record_deposit', {
+    p_client: clientId, p_date: date, p_account: acct,
+    p_income_ids: on.filter(b => b.dataset.kind === 'i').map(b => b.dataset.id), p_invoice_ids: on.filter(b => b.dataset.kind === 'v').map(b => b.dataset.id),
+    p_fee: fee, p_reference: document.getElementById('dep-ref').value, p_notes: document.getElementById('dep-notes').value });
+  if (error) { btn.disabled = false; err.textContent = 'Could not save: ' + error.message; return; }
+  closeModal('dep-modal'); showToast('✓ Deposit recorded', 'green');
+  if (STATE.currentScreen === 'biztransactions') renderTransactions(document.getElementById('screen-container'));
+};
+window.depOpenHistory = async function () {
+  const clientId = window._incomeClientId; if (!clientId) return;
+  await bizLoadDepositAccounts(clientId);
+  const { data } = await sb.from('deposits').select('*').eq('client_id', clientId).order('deposit_date', { ascending: false });
+  const rows = (data || []).slice().sort((a, b) => String(b.deposit_date).localeCompare(String(a.deposit_date)));
+  const nm = id => (window._depAccts.banks.find(a => a.id === id) || {}).name || 'Account';
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'dep-hist';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:600px">
+    <div class="modal-header"><h3>🏦 Deposits</h3><button class="modal-close" onclick="closeModal('dep-hist')" aria-label="Close">×</button></div>
+    <div class="modal-body">${!rows.length ? `<div class="empty" style="padding:24px 10px">No deposits recorded yet.</div>` : `<div style="overflow-x:auto"><table class="data-table" style="min-width:480px"><thead><tr><th>Date</th><th>Bank account</th><th style="text-align:right">Payments</th><th style="text-align:right">Fee</th><th style="text-align:right">Bank shows</th><th></th></tr></thead><tbody>` +
+      rows.map(d => `<tr><td style="white-space:nowrap">${esc(d.deposit_date)}</td><td>${esc(nm(d.account_id))}${d.reference ? `<div style="font-size:11px;color:var(--muted)">${esc(d.reference)}</div>` : ''}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${bizMoney(d.gross)}</td><td style="text-align:right;font-variant-numeric:tabular-nums">${parseFloat(d.fee) ? bizMoney(d.fee) : '—'}</td>
+        <td style="text-align:right;font-weight:700;font-variant-numeric:tabular-nums">${bizMoney(parseFloat(d.gross) - parseFloat(d.fee || 0))}</td>
+        <td><button class="dep-undo" data-id="${esc(d.id)}" onclick="depUndo(this.dataset.id)" style="background:none;border:none;cursor:pointer;color:var(--red);font-size:12px">Undo</button></td></tr>`).join('') + `</tbody></table></div>`}</div>
+    <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('dep-hist')">Close</button></div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('dep-hist'); });
+};
+window.depUndo = async function (id) {
+  if (!confirm('Undo this deposit? The payments go back to “not yet deposited”, and any fee entry made with it is removed.')) return;
+  const { error } = await sb.rpc('undo_deposit', { p_deposit: id });
+  if (error) { alert('Could not undo: ' + error.message); return; }
+  closeModal('dep-hist'); showToast('Deposit undone', 'green');
+  if (STATE.currentScreen === 'biztransactions') renderTransactions(document.getElementById('screen-container'));
+};
+
+// ════════════════════════════════════════════════════════════
 //  TRANSACTIONS: one list of money in (income + paid invoices) and money out (expenses)
 //  Paid invoices count at their amount BEFORE sales tax (the tax is shown as a note) so totals match the dashboard.
 // ════════════════════════════════════════════════════════════
@@ -6585,9 +6756,10 @@ async function renderTransactions(container) {
   const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   if (!clientId) { container.innerHTML = pageShell('Transactions', '', '', `<div class="empty"><div class="empty-icon">🔁</div>No client selected.</div>`); return; }
   bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
-  const addBtns = `<button class="btn btn-secondary" onclick="txnAddIncome()">+ Income</button> <button class="btn btn-secondary" onclick="txnAddExpense()">+ Expense</button>`;
-  const prevFilters = window._txnFilters || { range: 'year', type: 'all', cat: '', q: '', from: '', to: '' };
+  const addBtns = `<button class="btn btn-secondary" onclick="txnAddIncome()">+ Income</button> <button class="btn btn-secondary" onclick="txnAddExpense()">+ Expense</button> <button class="btn btn-secondary" onclick="depOpenNew()">🏦 Record deposit</button> <button class="btn btn-secondary" onclick="depOpenHistory()">Deposits</button>`;
+  const prevFilters = window._txnFilters || { range: 'year', type: 'all', cat: '', q: '', from: '', to: '', where: '' };
   container.innerHTML = pageShell('Transactions', STATE.isStaff ? selectedClientName() : 'All the money coming in and going out of your business.', addBtns, `
+    <div id="tn-undep"></div>
     <div id="tn-summary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px"></div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px">
       <select id="tn-range" class="input" style="width:auto;min-width:0;max-width:170px" onchange="txnFilter()">
@@ -6596,6 +6768,7 @@ async function renderTransactions(container) {
       <span id="tn-custom" style="display:none;gap:6px;align-items:center"><input id="tn-from" type="date" class="input" style="width:auto;min-width:0" onchange="txnFilter()"> to <input id="tn-to" type="date" class="input" style="width:auto;min-width:0" onchange="txnFilter()"></span>
       <select id="tn-type" class="input" style="width:auto;min-width:0;max-width:150px" onchange="txnFilter()"><option value="all">In and out</option><option value="in">Money in</option><option value="out">Money out</option></select>
       <select id="tn-cat" class="input" style="width:auto;min-width:0;max-width:190px" onchange="txnFilter()"><option value="">All categories</option></select>
+      <select id="tn-where" class="input" style="width:auto;min-width:0;max-width:210px" onchange="txnFilter()"><option value="">Any deposit account</option></select>
       <input id="tn-q" class="input" placeholder="🔍 Search…" style="flex:1 1 160px;min-width:0;max-width:260px" oninput="txnFilter()">
       <button class="btn btn-secondary" style="margin-left:auto" onclick="txnExport()">⬇ Download spreadsheet</button>
     </div>
@@ -6618,8 +6791,9 @@ async function renderTransactions(container) {
     [inc, exp, paid, accts] = await Promise.all([
       bizFetchAll(() => sb.from('income').select('*').eq('client_id', clientId).order('id')),
       bizFetchAll(() => sb.from('expenses').select('*').eq('client_id', clientId).order('id')),
-      bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,customer_name,issue_date,paid_at,subtotal,tax_amount,total,payment_method,status').eq('client_id', clientId).eq('status', 'paid').order('id')),
-      sb.from('accounts').select('id,account_number,name,type').eq('client_id', clientId).eq('is_active', true).order('account_number').then(r => r.data || [])
+      bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,customer_name,issue_date,paid_at,subtotal,tax_amount,total,payment_method,status,deposit_account_id,deposit_id').eq('client_id', clientId).eq('status', 'paid').order('id')),
+      sb.from('accounts').select('id,account_number,name,type').eq('client_id', clientId).eq('is_active', true).order('account_number').then(r => r.data || []),
+      bizLoadDepositAccounts(clientId)
     ]);
   } catch (e) {
     console.error(e); document.getElementById('tn-list').innerHTML = `<div class="alert alert-red" style="margin:20px">Could not load transactions. Please refresh in a moment.</div>`; return;
@@ -6627,14 +6801,19 @@ async function renderTransactions(container) {
   window._expenseAccounts = accts.filter(a => a.type === 'Expense'); window._incomeAccounts = accts.map(a => Object.assign({ account_type: a.type }, a)); window._incomeClientId = clientId;
 
   const rows = [];
-  inc.forEach(r => rows.push({ dir: 'in', src: 'income', id: r.id, date: String(r.income_date || ''), name: r.source || 'Income', cat: r.category || '', method: r.payment_method || '', amount: parseFloat(r.amount || 0), status: r.status, ref: r.reference || '', notes: r.notes || '', raw: r }));
-  paid.forEach(i => rows.push({ dir: 'in', src: 'invoice', id: i.id, date: bizInvoiceIncomeDate(i), name: `Invoice ${i.invoice_number} · ${i.customer_name || ''}`, cat: 'Sales (invoice)', method: i.payment_method || '', amount: parseFloat(i.subtotal || 0), tax: parseFloat(i.tax_amount || 0), status: 'paid', ref: i.invoice_number, notes: '', raw: i }));
+  const paidNums = new Set(paid.map(i => i.invoice_number));
+  const depName = id => id === window._depAccts.hold ? 'Not yet deposited' : ((window._depAccts.banks.find(a => a.id === id) || {}).name || '');
+  // older "Auto-recorded from Invoice" income entries duplicate a paid invoice (which counts by itself now), so they are left out
+  inc.filter(r => !(String(r.notes || '').startsWith('Auto-recorded from Invoice') && paidNums.has(r.reference))).forEach(r => rows.push({ dir: 'in', src: 'income', id: r.id, date: String(r.income_date || ''), name: r.source || 'Income', cat: r.category || '', method: r.payment_method || '', amount: parseFloat(r.amount || 0), cash: parseFloat(r.amount || 0), dep: r.deposit_account_id || '', depName: depName(r.deposit_account_id), deposited: !!r.deposit_id, status: r.status, ref: r.reference || '', notes: r.notes || '', raw: r }));
+  paid.forEach(i => rows.push({ dir: 'in', src: 'invoice', id: i.id, date: bizInvoiceIncomeDate(i), name: `Invoice ${i.invoice_number} · ${i.customer_name || ''}`, cat: 'Sales (invoice)', method: i.payment_method || '', amount: parseFloat(i.subtotal || 0), cash: parseFloat(i.total || 0), tax: parseFloat(i.tax_amount || 0), dep: i.deposit_account_id || '', depName: depName(i.deposit_account_id), deposited: !!i.deposit_id, status: 'paid', ref: i.invoice_number, notes: '', raw: i }));
   exp.forEach(e => rows.push({ dir: 'out', src: 'expense', id: e.id, date: String(e.expense_date || ''), name: e.merchant || 'Expense', cat: e.category || '', method: e.payment_method || '', amount: parseFloat(e.amount || 0), status: e.status, ref: e.reference || '', notes: e.notes || '', raw: e }));
   rows.sort((a, b) => (b.date.localeCompare(a.date)) || String(b.id).localeCompare(String(a.id)));
   window._txnRows = rows;
   const cats = [...new Set(rows.map(r => r.cat).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   document.getElementById('tn-cat').innerHTML = `<option value="">All categories</option>` + cats.map(c => `<option>${esc(c)}</option>`).join('');
   document.getElementById('tn-cat').value = cats.includes(prevFilters.cat) ? prevFilters.cat : '';
+  document.getElementById('tn-where').innerHTML = `<option value="">Any deposit account</option><option value="__hold__">⏳ Not yet deposited</option>` + window._depAccts.banks.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  document.getElementById('tn-where').value = [...document.querySelectorAll('#tn-where option')].some(o => o.value === prevFilters.where) ? (prevFilters.where || '') : '';
   window._txnShown = 100;
   txnFilter(true);
 }
@@ -6653,38 +6832,53 @@ function txnRange(f) {
 function txnFiltered() {
   const range = document.getElementById('tn-range').value, type = document.getElementById('tn-type').value, cat = document.getElementById('tn-cat').value, q = document.getElementById('tn-q').value.toLowerCase().trim();
   const [from, to] = txnRange(range);
+  const where = document.getElementById('tn-where').value, hold = window._depAccts.hold;
   return (window._txnRows || []).filter(r => r.date >= from && r.date <= to && (type === 'all' || r.dir === type) && (!cat || r.cat === cat) &&
-    (!q || [r.name, r.cat, r.ref, r.notes, r.method].some(v => String(v || '').toLowerCase().includes(q))));
+    (!where || (r.dir === 'in' && (where === '__hold__' ? (hold && r.dep === hold && !r.deposited) : r.dep === where))) &&
+    (!q || [r.name, r.cat, r.ref, r.notes, r.method, r.depName].some(v => String(v || '').toLowerCase().includes(q))));
 }
 window.txnFilter = function (keepPaging) {
   if (!document.getElementById('tn-range')) return;
   const range = document.getElementById('tn-range').value;
   document.getElementById('tn-custom').style.display = range === 'custom' ? 'inline-flex' : 'none';
-  window._txnFilters = { range, type: document.getElementById('tn-type').value, cat: document.getElementById('tn-cat').value, q: document.getElementById('tn-q').value, from: document.getElementById('tn-from').value, to: document.getElementById('tn-to').value };
+  window._txnFilters = { range, type: document.getElementById('tn-type').value, cat: document.getElementById('tn-cat').value, where: document.getElementById('tn-where').value, q: document.getElementById('tn-q').value, from: document.getElementById('tn-from').value, to: document.getElementById('tn-to').value };
   if (keepPaging !== true) window._txnShown = 100;
   const rows = txnFiltered();
   const money = n => bizMoney(n);
   const inTotal = rows.filter(r => r.dir === 'in').reduce((t, r) => t + r.amount, 0), outTotal = rows.filter(r => r.dir === 'out').reduce((t, r) => t + r.amount, 0);
   const tile = (l, v, c) => `<div style="flex:1 1 140px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px"><div style="font-size:11px;color:var(--muted)">${l}</div><div style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:${c || 'var(--text)'}">${v}</div></div>`;
   document.getElementById('tn-summary').innerHTML = tile('Money in (income)', money(inTotal), '#2f7d4f') + tile('Money out (expenses)', money(outTotal), '#c27a2c') + tile('Net', money(inTotal - outTotal), inTotal - outTotal < 0 ? '#b03a3a' : 'var(--text)') + tile('Transactions', rows.length);
+  const hold = window._depAccts.hold, waiting = (window._txnRows || []).filter(r => r.dir === 'in' && hold && r.dep === hold && !r.deposited);
+  const waitSum = waiting.reduce((t, r) => t + r.cash, 0);
+  document.getElementById('tn-undep').innerHTML = waiting.length ? `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#fff7e6;border:1px solid #f0d9a8;border-radius:10px;padding:10px 14px;margin-bottom:14px;color:#6b4a0a;font-size:13px"><span>💵 <b>${money(waitSum)}</b> in ${waiting.length} payment${waiting.length > 1 ? 's' : ''} waiting to be deposited at the bank.</span><button class="btn btn-secondary" onclick="depOpenNew()">🏦 Record a deposit</button></div>` : '';
   const list = document.getElementById('tn-list');
   if (!rows.length) { list.innerHTML = `<div class="empty" style="padding:36px 20px"><div class="empty-icon">🔁</div>${(window._txnRows || []).length ? 'Nothing matches these filters.' : 'No transactions yet. Add income or an expense above, or mark an invoice as paid.'}</div>`; document.getElementById('tn-more').innerHTML = ''; return; }
   const shown = rows.slice(0, window._txnShown);
   const sc = { approved: 'var(--green)', reviewed: 'var(--navy)', pending: 'var(--gold)', paid: 'var(--green)' };
   const btn = 'background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px';
-  list.innerHTML = `<table class="data-table" style="min-width:640px"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>` + shown.map((r, i) => {
+  list.innerHTML = `<table class="data-table" style="min-width:760px"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Deposited to</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>` + shown.map((r, i) => {
     const can = r.src === 'invoice' ? false : (STATE.isStaff || r.status === 'pending');
-    const act = r.src === 'invoice' ? `<button onclick="navigateTo('invoices')" style="${btn};font-size:11px;color:var(--navy)" title="Open in Sales">Open in Sales</button>`
+    const act = r.src === 'invoice' ? `<button onclick="navigateTo('invoices')" style="${btn};font-size:11px;color:var(--navy)" title="Open in Sales">Open in Sales</button>${!r.dep ? `<button onclick="txnSetInvoiceDeposit('${esc(r.id)}')" style="${btn};font-size:11px;color:var(--navy)">Set deposit</button>` : ''}`
       : can ? `<button onclick="txnEdit('${esc(r.src)}','${esc(r.id)}')" style="${btn}" title="Edit">✏️</button><button onclick="txnDelete('${esc(r.src)}','${esc(r.id)}')" style="${btn};color:var(--red)" title="Delete">🗑</button>`
       : `<span style="font-size:11px;color:var(--muted)">locked</span>`;
     return `<tr><td style="white-space:nowrap;font-size:12px">${esc(r.date)}</td>
       <td style="font-weight:500;overflow-wrap:anywhere">${esc(r.name)}${r.tax > 0 ? `<div style="font-size:11px;font-weight:400;color:var(--muted)">+ ${money(r.tax)} sales tax (not counted as income)</div>` : ''}${r.notes ? `<div style="font-size:11px;font-weight:400;color:var(--muted)">${esc(r.notes)}</div>` : ''}</td>
       <td style="font-size:12px;color:var(--muted)">${esc(r.cat)}</td>
+      <td style="font-size:12px;color:var(--muted)">${r.dir === 'out' ? '' : (r.depName ? (r.depName === 'Not yet deposited' ? '<span style="color:#9a6a12">⏳ Not yet deposited</span>' : '🏦 ' + esc(r.depName)) : '—')}</td>
       <td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:${r.dir === 'in' ? 'var(--green)' : 'var(--text)'}">${r.dir === 'in' ? '+' : '−'}${money(r.amount)}</td>
       <td><span style="font-size:11px;font-weight:700;color:${sc[r.status] || 'var(--muted)'}">● ${esc(r.status || '')}</span></td>
       <td style="white-space:nowrap">${act}</td></tr>`;
   }).join('') + `</tbody></table>`;
   document.getElementById('tn-more').innerHTML = rows.length > shown.length ? `<button class="btn btn-secondary" onclick="window._txnShown+=100;txnFilter(true)">Show more (${rows.length - shown.length} left)</button>` : (rows.length > 100 ? `<span style="font-size:12px;color:var(--muted)">All ${rows.length} shown</span>` : '');
+};
+window.txnSetInvoiceDeposit = async function (id) {
+  const r = (window._txnRows || []).find(x => x.src === 'invoice' && x.id === id); if (!r) return;
+  const ask = await bizAskDeposit(window._incomeClientId, r.method, 'Where did the money for ' + r.ref + ' go?');
+  if (!ask) return;
+  let acct; try { acct = await bizResolveDeposit(ask.value, window._incomeClientId); } catch (e) { alert(e.message); return; }
+  const { error } = await sb.from('client_invoices').update({ deposit_account_id: acct }).eq('id', id);
+  if (error) { alert(error.message); return; }
+  renderTransactions(document.getElementById('screen-container'));
 };
 window.txnAddIncome = function () { openIncomeModal(); };
 window.txnAddExpense = function () { openExpenseModal(); };
@@ -6695,8 +6889,8 @@ window.txnEdit = function (src, id) {
 window.txnDelete = function (src, id) { if (src === 'income') deleteIncome(id); else deleteExpense(id); };
 window.txnExport = function () {
   const rows = txnFiltered();
-  const head = ['Date', 'Type', 'Description', 'Category', 'Amount', 'Sales tax (invoices)', 'Payment method', 'Reference', 'Status', 'Notes'];
-  const lines = [head.map(txnCsvCell).join(',')].concat(rows.map(r => [r.date, r.dir === 'in' ? 'Money in' : 'Money out', r.name, r.cat, (r.dir === 'in' ? '' : '-') + r.amount.toFixed(2), r.tax ? r.tax.toFixed(2) : '', r.method, r.ref, r.status, r.notes].map(txnCsvCell).join(',')));
+  const head = ['Date', 'Type', 'Description', 'Category', 'Amount', 'Sales tax (invoices)', 'Payment method', 'Deposited to', 'Reference', 'Status', 'Notes'];
+  const lines = [head.map(txnCsvCell).join(',')].concat(rows.map(r => [r.date, r.dir === 'in' ? 'Money in' : 'Money out', r.name, r.cat, (r.dir === 'in' ? '' : '-') + r.amount.toFixed(2), r.tax ? r.tax.toFixed(2) : '', r.method, r.dir === 'in' ? r.depName : '', r.ref, r.status, r.notes].map(txnCsvCell).join(',')));
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   const name = (STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || 'business')).replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-') || 'business';
@@ -6915,25 +7109,15 @@ window.openClientEditInvoiceModal = async function(id) {
 };
 
 window.markClientInvoicePaid = async function(id) {
-  if (!confirm('Mark this invoice as paid?')) return;
-  const paidAt = new Date().toISOString();
-  const { data: inv } = await sb.from('client_invoices').update({ status: 'paid', paid_at: paidAt })
-    .eq('id', id).select('*').single();
-  if (inv) {
-    // Auto-create income entry so it appears in the Income screen
-    await sb.from('income').insert({
-      client_id:    inv.client_id,
-      income_date:  paidAt.slice(0,10),
-      source:       inv.customer_name || 'Invoice ' + (inv.invoice_number || ''),
-      category:     'Service Revenue',
-      amount:       inv.total,
-      payment_method: inv.payment_method || null,
-      reference:    inv.invoice_number || null,
-      notes:        'Auto-recorded from Invoice ' + (inv.invoice_number || id),
-      status:       'pending',
-      entered_by_role: STATE.isStaff ? 'staff' : 'client'
-    });
-  }
+  const { data: cur } = await sb.from('client_invoices').select('client_id,payment_method,status,invoice_number').eq('id', id).single();
+  if (!cur) { alert('Could not load the invoice.'); return; }
+  const ask = await bizAskDeposit(cur.client_id, cur.payment_method, 'Mark invoice ' + (cur.invoice_number || '') + ' as paid');
+  if (!ask) return;
+  let depAcct;
+  try { depAcct = await bizResolveDeposit(ask.value, cur.client_id); } catch (e) { alert(e.message); return; }
+  // A paid invoice counts as income by itself (Transactions + dashboard), so no separate income entry is created.
+  const { error } = await sb.from('client_invoices').update({ status: 'paid', paid_at: new Date().toISOString(), deposit_account_id: depAcct }).eq('id', id);
+  if (error) { alert('Could not mark paid: ' + error.message); return; }
   renderClientInvoices(document.getElementById('screen-container'));
 };
 
@@ -7235,7 +7419,14 @@ async function renderIncome(container) {
   `);
 }
 
+window.incPayChanged = function () {
+  if (window._depTouched || window._incEditing) return;
+  const sel = document.getElementById('inc-deposit'); if (!sel || sel.disabled) return;
+  sel.value = bizDefaultDeposit(document.getElementById('inc-payment')?.value);
+};
 window.openIncomeModal = async function(id) {
+  window._depTouched = false; window._incEditing = !!id;
+  try { await bizLoadDepositAccounts(window._incomeClientId); } catch (e) { /* form still works without it */ }
   let row = null;
   if (id) {
     const { data } = await sb.from('income').select('*').eq('id', id).single();
@@ -7247,13 +7438,15 @@ window.openIncomeModal = async function(id) {
 };
 
 function incomeFormHtml(r) {
-  const accts = (window._incomeAccounts||[]).filter(a => ['Revenue','Asset','Income'].includes(a.type || a.account_type));
+  const accts = (window._incomeAccounts||[]).filter(a => ['Revenue','Income'].includes(a.type || a.account_type) || (r?.account_id && a.id === r.account_id));
+  const locked = !!r?.deposit_id;
+  const depDefault = r ? (r.deposit_account_id || '') : bizDefaultDeposit('');
   return `
     <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Date *</label>
         <input id="inc-date" class="input" type="date" value="${esc(r?.income_date || new Date().toISOString().slice(0,10))}"></div>
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Amount *</label>
-        <input id="inc-amount" class="input" type="number" min="0.01" step="0.01" placeholder="0.00" value="${r?.amount||''}"></div>
+        <input id="inc-amount" class="input" type="number" min="0.01" step="0.01" placeholder="0.00" value="${r?.amount||''}" ${locked ? 'disabled' : ''}></div>
     </div>
     <div style="margin-bottom:12px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Source / Customer *</label>
       <input id="inc-source" class="input" value="${esc(r?.source||'')}" placeholder="Who paid you?"></div>
@@ -7262,7 +7455,7 @@ function incomeFormHtml(r) {
         <select id="inc-category" class="input">
           ${INCOME_CATEGORIES.map(c=>`<option value="${c}" ${(r?.category||'')==c?'selected':''}>${c}</option>`).join('')}
         </select></div>
-      <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Account</label>
+      <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Revenue account (optional)</label>
         <select id="inc-account" class="input">
           <option value="">— None —</option>
           ${accts.map(a=>`<option value="${a.id}" ${r?.account_id===a.id?'selected':''}>${esc(a.name||a.account_name)}</option>`).join('')}
@@ -7270,7 +7463,7 @@ function incomeFormHtml(r) {
     </div>
     <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Payment Method</label>
-        <select id="inc-payment" class="input">
+        <select id="inc-payment" class="input" onchange="incPayChanged()">
           <option value="">— Select —</option>
           ${['Cash','Check','Credit Card','Debit Card','Bank Transfer','Zelle','Venmo','PayPal','Other']
             .map(m=>`<option value="${m}" ${(r?.payment_method||'')==m?'selected':''}>${m}</option>`).join('')}
@@ -7278,6 +7471,9 @@ function incomeFormHtml(r) {
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Reference #</label>
         <input id="inc-ref" class="input" value="${esc(r?.reference||'')}" placeholder="Invoice #, check #…"></div>
     </div>
+    <div style="margin-bottom:12px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Deposited to ${r ? '' : '*'}</label>
+      ${bizDepositSelectHtml('inc-deposit', depDefault, (locked ? 'disabled ' : '') + 'onchange="window._depTouched=true"')}
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">${locked ? 'This payment is part of a deposit. Undo the deposit to change it.' : 'Where the money went. Cash and checks you have not taken to the bank yet: choose “not yet deposited”, then use Record a deposit.'}</div></div>
     ${STATE.isStaff ? `<div style="margin-bottom:12px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Status</label>
       <select id="inc-status" class="input">
         <option value="pending"  ${(r?.status||'pending')==='pending'?'selected':''}>⏳ Pending</option>
@@ -7326,6 +7522,12 @@ window.saveIncome = async function(existingId) {
     receiptUrl = path;
   }
 
+  const depSel = document.getElementById('inc-deposit');
+  let depositAccount;
+  if (depSel && !depSel.disabled) {
+    if (!depSel.value && !existingId) { errEl.textContent = 'Choose where the money went (Deposited to).'; return; }
+    try { depositAccount = await bizResolveDeposit(depSel.value, clientId); } catch (e) { errEl.textContent = e.message; return; }
+  }
   const payload = {
     client_id:      clientId,
     income_date:    date,
@@ -7343,6 +7545,8 @@ window.saveIncome = async function(existingId) {
     updated_at:     new Date().toISOString()
   };
   if (!existingId) delete payload.status; // let DB default apply for new client entries
+  if (depositAccount !== undefined) payload.deposit_account_id = depositAccount;   // locked (deposited) rows keep theirs
+  if (depSel?.disabled) delete payload.amount;
 
   const { error } = existingId
     ? await sb.from('income').update(payload).eq('id', existingId)
@@ -7355,7 +7559,8 @@ window.saveIncome = async function(existingId) {
 
 window.deleteIncome = async function(id) {
   if (!confirm('Delete this income entry?')) return;
-  await sb.from('income').delete().eq('id', id);
+  const { error } = await sb.from('income').delete().eq('id', id);
+  if (error) { alert(error.message); return; }
   renderIncome(document.getElementById('screen-container'));
 };
 
