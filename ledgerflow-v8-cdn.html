@@ -2194,18 +2194,10 @@ async function renderClientPortalHome(container) {
     let { data: items } = await sb.from('client_checklist_items')
       .select('*').eq('client_id', c.id).order('sort_order').order('created_at');
 
-    // Seed from template if empty
+    // Create the list from the firm's template if this client has none yet (clients cannot read templates, so the database does it)
     if (!items || !items.length) {
-      const { data: tmpl } = await sb.from('checklist_templates')
-        .select('*').eq('portal_type', 'personal').eq('is_active', true).order('sort_order');
-      if (tmpl && tmpl.length) {
-        const rows = tmpl.map(t => ({
-          client_id: c.id, title: t.title, description: t.description, sort_order: t.sort_order,
-          group_key: t.group_key || null, doc_type: t.doc_type || null
-        }));
-        const { data: seeded } = await sb.from('client_checklist_items').insert(rows).select();
-        items = seeded || [];
-      }
+      await sb.rpc('seed_client_checklist', { p_client: c.id });
+      ({ data: items } = await sb.from('client_checklist_items').select('*').eq('client_id', c.id).order('sort_order').order('created_at'));
     }
 
     if (!items || !items.length) {
