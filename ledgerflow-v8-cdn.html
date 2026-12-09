@@ -190,7 +190,11 @@ body.client-portal #nav-client-footer .cp-firm-label { color: #9fa8a3; }
 body.client-portal #nav-client-footer .cp-firm-name  { color: #1a2535; }
 body.client-portal #nav-client-footer .cp-firm-sub   { color: #6b7a8f; }
 /* Client portal page-header: hide the navy header; compact portal header takes its place */
-body.client-portal .page-header { display: none !important; }
+body.client-portal .page-header { display: block !important; background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 20px 28px 0 !important; min-height: 0 !important; }
+body.client-portal .page-header .page-title { color: #1a2535 !important; font-size: 22px; font-weight: 700; }
+body.client-portal .page-header .page-sub { color: #6b7a8f !important; font-size: 13px; }
+body.client-portal .page-header .page-actions .btn-secondary { background: #2f5fd6; color: #fff; border-color: #2f5fd6; }
+@media (max-width: 600px) { body.client-portal .page-header { padding: 14px 16px 0 !important; } .page-header-top { flex-wrap: wrap; } }
 /* Client portal: hide the navy topbar — compact sticky header takes its place */
 body.client-portal #topbar { display: none !important; }
 /* Client portal compact sticky header */
@@ -2876,6 +2880,7 @@ async function renderClientPortalDashboard(container) {
       </div>
 
       <!-- SECTION: Business snapshot (charts) -->
+      <style>body.client-portal .page-header{display:none !important}</style>
       <div id="biz-charts" style="margin-bottom:24px"></div>
 
       <!-- SECTION: Needs attention -->
