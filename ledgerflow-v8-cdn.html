@@ -168,6 +168,10 @@ body.client-portal {
   --border: #e2e8ef;
   --text:   #1a2535;
   --muted:  #6b7a8f;
+  --heading:  #0f1f3d;
+  --chip-bg:  #dfe7f5;
+  --chip-fg:  #0f1f3d;
+  --label-fg: #4a5a70;
   color-scheme: light;
   background: #faf9f7 !important;
 }
@@ -966,6 +970,7 @@ async function onSignedIn(user) {
       }
     }
     STATE.clientRow = clientRow || null;
+    STATE.isMember = !!(clientRow && clientRow.auth_user_id !== user.id);
     STATE.selectedClientId = (clientRow === null || clientRow === void 0 ? void 0 : clientRow.id) || null;
   }
   showApp();
@@ -1217,7 +1222,7 @@ function showApp() {
     const incomeBtn = document.getElementById('nav-income-btn');
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
     const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
-    if (bizTaxBtn) bizTaxBtn.hidden = !(isBusiness && hasTax);
+    if (bizTaxBtn) bizTaxBtn.hidden = !(isBusiness && (hasTax || STATE.isMember));
 
     // Journal Entries — only for bookkeeping or payroll clients
     const journalBtn = document.getElementById('nav-journal-btn');
@@ -1253,6 +1258,13 @@ function showApp() {
       if (cpTaxBtn) cpTaxBtn.hidden = true;
       if (cpIntBtn) cpIntBtn.hidden = true;
     }
+
+    // Partners / extra logins only see documents shared with them
+    if (STATE.isMember) {
+      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
+        .forEach(id => { const b = document.getElementById(id); if (b) b.hidden = true; });
+      if (!isBusiness && cpTaxBtn) cpTaxBtn.hidden = false;
+    }
   }
 
   updateRouteWorthNav();
@@ -1273,7 +1285,7 @@ function showApp() {
   // Individual clients land on cp-home; others on dashboard
   const isIndividual = !STATE.isStaff && STATE.clientRow &&
     (STATE.clientRow.client_type || 'personal') !== 'business';
-  navigateTo(isIndividual ? 'cp-home' : 'dashboard');
+  navigateTo(STATE.isMember ? (isIndividual ? 'cp-incometax' : 'tax') : (isIndividual ? 'cp-home' : 'dashboard'));
 
   // Start notification badge polling (every 60 seconds)
   if (window._notifInterval) clearInterval(window._notifInterval);
@@ -1290,7 +1302,7 @@ function updateRouteWorthNav() {
   if (!STATE.isStaff) {
     // Client portal: show if the client's own services include routeworth
     const svcs = (STATE.clientRow && STATE.clientRow.services) || [];
-    btn.style.display = svcs.includes('routeworth') ? '' : 'none';
+    btn.style.display = (svcs.includes('routeworth') && !STATE.isMember) ? '' : 'none';
   } else {
     // Staff view: show if the selected client has routeworth
     const clientRow = STATE.clientRows && STATE.selectedClientId
@@ -2155,6 +2167,9 @@ async function renderClientIncomeTax(container) {
         </div>
       </div>` : ''}
 
+      <!-- Documents delivered by the firm -->
+      <div id="cpit-deliveries-wrap" style="margin-bottom:20px"></div>
+
       <!-- Prior returns -->
       <div style="margin-bottom:20px">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#6b7a8f;margin-bottom:12px">Prior Year Returns</div>
@@ -2172,6 +2187,11 @@ async function renderClientIncomeTax(container) {
       </div>
 
     </div>`;
+
+  buildClientDeliveriesHtml().then(h => {
+    const el = document.getElementById('cpit-deliveries-wrap');
+    if (el) el.innerHTML = h;
+  });
 
   // Load return status — driven by tax_returns engagement row
   async function loadCpitStatus() {
@@ -6483,6 +6503,49 @@ async function uploadPriorReturn(input) {
   }).join('');
 }
 
+// Published documents for the signed-in client, grouped by entity and tax year.
+// RLS decides what each person may see (published only, and only their own K-1s).
+async function buildClientDeliveriesHtml() {
+  const c = STATE.clientRow;
+  if (!c) return '';
+  const { data: pubDocs } = await sb.from('tax_deliveries')
+    .select('*').eq('client_id', c.id).eq('status', 'published')
+    .order('tax_year', { ascending: false }).order('created_at', { ascending: false });
+  if (!pubDocs || !pubDocs.length) return '';
+  const entityName = esc(c.full_name || '');
+  const byYear = {};
+  pubDocs.forEach(d => { (byYear[d.tax_year] = byYear[d.tax_year] || []).push(d); });
+  const sections = Object.keys(byYear).sort((x, y) => y - x).map(y => {
+    const rows = byYear[y].map(d => {
+      const typeBadge =
+        d.doc_type === 'k1_packet'  ? '<span class="badge badge-blue" style="font-size:10px">K-1</span>'   :
+        d.doc_type === 'state_copy' ? '<span class="badge badge-grey" style="font-size:10px">State</span>' :
+        d.doc_type === 'other'      ? '<span class="badge badge-grey" style="font-size:10px">Document</span>' :
+                                      '<span class="badge badge-green" style="font-size:10px">Client Copy</span>';
+      const pubDate = d.published_at
+        ? new Date(d.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+      return `
+        <div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
+          <span style="font-size:22px">📄</span>
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:600;font-size:13px">${esc(d.label)}</div>
+            <div style="font-size:11px;color:var(--label-fg);margin-top:2px">
+              ${typeBadge}${d.doc_type === 'k1_packet' && d.recipient_label ? ' · For ' + esc(d.recipient_label) : ''}${pubDate ? ' · Available ' + pubDate : ''}
+            </div>
+          </div>
+          <button class="btn btn-primary" style="font-size:11px;padding:5px 12px;white-space:nowrap"
+            onclick="openDeliveryFile('${esc(d.storage_path)}')">⬇ Open PDF</button>
+        </div>`;
+    }).join('');
+    return `<div style="margin-top:14px"><div class="card-heading" style="font-size:14px">${entityName} — Tax Year ${esc(y)}</div>${rows}</div>`;
+  }).join('');
+  return `
+    <div class="card" style="margin-top:20px">
+      <div style="font-weight:700;font-size:15px;color:var(--heading)">📬 Documents from Your Preparer</div>
+      ${sections}
+    </div>`;
+}
+
 async function renderTax(container) {
   var _STATE$clientRow4;
   if (STATE.isStaff && !STATE.selectedClientId) {
@@ -6546,52 +6609,7 @@ async function renderTax(container) {
       priorHtml = '<div style="color:var(--muted);font-size:13px;padding:12px 0">No prior year returns uploaded yet.</div>';
     }
 
-    // Load published deliveries for this client
-    const clientId = STATE.clientRow?.id;
-    let deliveriesHtml = '';
-    if (clientId) {
-      const { data: pubDocs } = await sb.from('tax_deliveries')
-        .select('*')
-        .eq('client_id', clientId)
-        .eq('status', 'published')
-        .order('tax_year', { ascending: false })
-        .order('created_at', { ascending: false });
-
-      if (pubDocs && pubDocs.length) {
-        const entityName = esc(STATE.clientRow?.full_name || '');
-        const byYear = {};
-        pubDocs.forEach(d => { (byYear[d.tax_year] = byYear[d.tax_year] || []).push(d); });
-        const years = Object.keys(byYear).sort((x, y) => y - x);
-        const sections = years.map(y => {
-          const rows = byYear[y].map(d => {
-            const typeBadge =
-              d.doc_type === 'k1_packet'  ? '<span class="badge badge-blue" style="font-size:10px">K-1</span>'   :
-              d.doc_type === 'state_copy' ? '<span class="badge badge-grey" style="font-size:10px">State</span>' :
-                                            '<span class="badge badge-green" style="font-size:10px">Client Copy</span>';
-            const pubDate = d.published_at
-              ? new Date(d.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-            return `
-              <div style="display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
-                <span style="font-size:22px">📄</span>
-                <div style="flex:1;min-width:0">
-                  <div style="font-weight:600;font-size:13px">${esc(d.label)}</div>
-                  <div style="font-size:11px;color:var(--label-fg);margin-top:2px">
-                    ${typeBadge}${d.doc_type === 'k1_packet' && d.recipient_label ? ' · For ' + esc(d.recipient_label) : ''}${pubDate ? ' · Available ' + pubDate : ''}
-                  </div>
-                </div>
-                <button class="btn btn-primary" style="font-size:11px;padding:5px 12px;white-space:nowrap"
-                  onclick="openDeliveryFile('${esc(d.storage_path)}')">⬇ Open PDF</button>
-              </div>`;
-          }).join('');
-          return `<div style="margin-top:14px"><div class="card-heading" style="font-size:14px">${entityName} — Tax Year ${esc(y)}</div>${rows}</div>`;
-        }).join('');
-        deliveriesHtml = `
-          <div class="card" style="margin-top:20px">
-            <div style="font-weight:700;font-size:15px;color:var(--heading)">📬 Documents from Your Preparer</div>
-            ${sections}
-          </div>`;
-      }
-    }
+    const deliveriesHtml = await buildClientDeliveriesHtml();
 
     main.innerHTML = `
       ${returnsHtml}
@@ -6757,7 +6775,7 @@ async function renderTax(container) {
   if (plainReturns.length) {
     plainTable = `<div class="card" style="margin-bottom:16px">
       <table>
-        <thead><tr><th>Year</th><th>Form</th><th>Filed Date</th><th style="text-align:right">Refund</th><th style="text-align:right">Balance Due</th><th>Status</th></tr></thead>
+        <thead><tr><th>Year</th><th>Form</th><th>Filed Date</th><th style="text-align:right">Refund</th><th style="text-align:right">Balance Due</th><th>Status</th><th></th></tr></thead>
         <tbody>${plainReturns.map(r => `
           <tr>
             <td style="font-weight:600">${r.tax_year}</td>
@@ -6766,7 +6784,10 @@ async function renderTax(container) {
             <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--green)">${r.refund_amount > 0 ? fmt(r.refund_amount) : '—'}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums;color:var(--red)">${r.balance_due > 0 ? fmt(r.balance_due) : '—'}</td>
             <td><span class="badge ${r.status === 'filed' ? 'badge-green' : r.status === 'review' ? 'badge-blue' : r.status === 'in_progress' ? 'badge-gold' : 'badge-grey'}">${esc((r.status || '').replace(/_/g, ' '))}</span></td>
-          </tr>`).join('')}
+            <td style="text-align:right"><button class="btn" style="font-size:11px;padding:3px 9px;white-space:nowrap"
+              onclick="toggleFilingSection('filing-${r.id}')"><span id="filing-toggle-${r.id}" data-label="Filing &amp; Delivery">▼ 📬 Filing &amp; Delivery</span></button></td>
+          </tr>
+          <tr><td colspan="7" style="padding:0 10px;border:0"><div id="filing-${r.id}" style="display:none;margin:0 0 14px"><div id="filing-content-${r.id}"></div></div></td></tr>`).join('')}
         </tbody>
       </table>
     </div>`;
@@ -7172,7 +7193,7 @@ async function taxGeneratePackage(taxReturnId, taxYear) {
 // ── CLIENT MEMBERS (partners / extra logins) ─────────────────────────────
 const MEMBER_ROLE_LABELS = {
   general_partner: 'General partner', limited_partner: 'Limited partner',
-  member: 'Member', shareholder: 'Shareholder', other: 'Other'
+  spouse: 'Spouse (joint return)', member: 'Member', shareholder: 'Shareholder', other: 'Other'
 };
 
 async function loadClientMembers(clientId) {
@@ -7262,7 +7283,9 @@ function toggleFilingSection(sectionId) {
   if (!el) return;
   const isHidden = el.style.display === 'none';
   el.style.display = isHidden ? 'block' : 'none';
-  if (toggle) toggle.textContent = isHidden ? '▲ Hide' : '▼ Show';
+  if (toggle) toggle.textContent = toggle.dataset.label
+    ? (isHidden ? '▲ 📬 ' : '▼ 📬 ') + toggle.dataset.label.replace('&amp;', '&')
+    : (isHidden ? '▲ Hide' : '▼ Show');
   if (isHidden) {
     // Load content on first open
     const contentEl = el.querySelector('[id^="filing-content-"]');
@@ -7534,6 +7557,8 @@ async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) 
   const { data: existing } = await sb.from('filing_statuses')
     .select('id').eq('tax_return_id', taxReturnId).eq('jurisdiction', jurisdiction).maybeSingle();
 
+  const { data: tr } = await sb.from('tax_returns').select('tax_year,form').eq('id', taxReturnId).maybeSingle();
+
   let taskId = null;
   // If rejected, create a client task
   if (status === 'rejected') {
@@ -7551,9 +7576,9 @@ async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) 
   const payload = {
     tax_return_id: taxReturnId,
     client_id: clientId,
-    tax_year: null, // will be fetched from tax_returns
+    tax_year: tr?.tax_year || new Date().getFullYear(),
     jurisdiction,
-    form: 'Form 1065',
+    form: tr?.form || 'Tax Return',
     status,
     transmitted_at: (status === 'transmitted' || status === 'accepted' || status === 'rejected') && ackDate
       ? new Date(ackDate + 'T12:00:00').toISOString() : (existing ? undefined : null),
@@ -7564,12 +7589,7 @@ async function taxSaveFilingStatus(taxReturnId, clientId, originalJurisdiction) 
   };
   if (taskId) payload.reopened_task_id = taskId;
 
-  // Fetch tax_year for new rows
-  if (!existing) {
-    const { data: tr } = await sb.from('tax_returns').select('tax_year').eq('id', taxReturnId).maybeSingle();
-    payload.tax_year = tr?.tax_year || new Date().getFullYear();
-    payload.created_by = staffId;
-  }
+  if (!existing) payload.created_by = staffId;
 
   let saveErr;
   if (existing) {
@@ -7624,7 +7644,7 @@ async function openDeliveryUploadModal(taxReturnId, clientId) {
         </div>
         <div class="form-group">
           <label>Document Label *</label>
-          <input type="text" id="dl-label" placeholder="e.g. 2025 Form 1065 — Client Copy">
+          <input type="text" id="dl-label" placeholder="e.g. 2025 Tax Return — Client Copy">
         </div>
         <div class="form-group">
           <label>Document Type *</label>
@@ -7710,7 +7730,7 @@ async function taxCreateDeliveryInner(taxReturnId, clientId) {
 
   const staffRow = STATE.staffRow;
   const { data: tr } = await sb.from('tax_returns')
-    .select('tax_year').eq('id', taxReturnId).maybeSingle();
+    .select('tax_year,form').eq('id', taxReturnId).maybeSingle();
   const taxYear = tr?.tax_year;
   if (!taxYear) { errEl.textContent = 'Could not read the tax year.'; btn.disabled = false; btn.textContent = 'Save as Draft'; return; }
 
@@ -7723,7 +7743,7 @@ async function taxCreateDeliveryInner(taxReturnId, clientId) {
   const safeName = file.name.replace(/[^\w.\- ]+/g, '_').slice(0, 120);
   const { error } = await sb.from('tax_deliveries').insert({
     id, tax_return_id: taxReturnId, client_id: clientId, tax_year: taxYear,
-    form: 'Form 1065', doc_type: docType, label,
+    form: tr?.form || 'Tax Return', doc_type: docType, label,
     storage_path: path, file_name: safeName, file_size_bytes: file.size,
     status: 'draft', recipient_user_id: recipientId, recipient_label: recipientName,
     notes, created_by: staffRow?.id || null
