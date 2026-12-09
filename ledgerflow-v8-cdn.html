@@ -565,6 +565,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="biztransactions" id="nav-biztransactions-btn">
           <span class="icon">🔁</span> Transactions
         </button>
+        <button class="nav-item" data-screen="bizbank" id="nav-bizbank-btn" hidden>
+          <span class="icon">🏦</span> Bank and Credit Cards
+        </button>
         <button class="nav-item" data-screen="biztaxes" id="nav-biztaxes-btn">
           <span class="icon">🧮</span> Sales Tax
         </button>
@@ -1207,7 +1210,7 @@ function showApp() {
   document.getElementById('nav-accounts-btn').hidden = !STATE.isStaff;
   document.getElementById('nav-invoices-btn').hidden = STATE.isStaff;
   // Staff reach Customers/Vendors for the selected client (hidden until a client is picked)
-  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
+  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
   document.getElementById('nav-income-btn').hidden = false; // visible to both staff and clients
   // nav-accounts-btn is always visible (chart of accounts — shared screen)
 
@@ -1271,6 +1274,8 @@ function showApp() {
     if (salesTaxBtn) salesTaxBtn.hidden = !isBusiness;
     const txnBtn = document.getElementById('nav-biztransactions-btn');
     if (txnBtn) txnBtn.hidden = !isBusiness;
+    const bankBtn = document.getElementById('nav-bizbank-btn');
+    if (bankBtn) bankBtn.hidden = !isBusiness;
     const incomeBtn = document.getElementById('nav-income-btn');
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
     const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
@@ -1325,7 +1330,7 @@ function showApp() {
 
     // Partners / extra logins only see documents shared with them
     if (STATE.isMember) {
-      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
+      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
         .forEach(id => { const b = document.getElementById(id); if (b) b.hidden = true; });
       if (!isBusiness && cpTaxBtn) cpTaxBtn.hidden = false;
     }
@@ -1512,7 +1517,7 @@ function renderScreen(screen) {
       renderTransactions(container);
       break;
     case 'bizbank':
-      renderBizComingSoon(container, screen);
+      renderBank(container);
       break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
@@ -2833,7 +2838,6 @@ async function renderBizCharts(c) {
 
 // ── Business client menu: sections that are planned but not built yet ──
 const BIZ_SOON = {
-  bizbank: { icon: '🏦', title: 'Bank and Credit Cards', text: 'Connect or import your bank and credit card activity, see balances, and match each line to an expense or deposit.', next: [] },
 };
 function renderBizComingSoon(container, key) {
   const d = BIZ_SOON[key];
@@ -5037,7 +5041,7 @@ function updateClientDropdown() {
   if (STATE.isStaff) {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
-    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
   }
 
   const want = STATE.selectedClientId || '';
@@ -5136,6 +5140,7 @@ async function renderAccounts(container) {
 // ════════════════════════════════════════════════════════════
 async function renderExpenses(container) {
   if (STATE.currentScreen === 'biztransactions') return renderTransactions(container);
+  if (STATE.currentScreen === 'bizbank') return renderBank(container);
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
@@ -6583,6 +6588,350 @@ function bizInvoiceLines(inv) {
   return items.length ? items : [{ description: '', qty: 1, rate: '', amount: '' }];
 }
 
+const BIZ_INCOME_MODAL_HTML = `<div id="income-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px">
+      <div style="background:var(--surface);border-radius:12px;width:100%;max-width:560px;max-height:90vh;overflow-y:auto">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid var(--border)">
+          <div style="font-weight:700;font-size:16px" id="income-modal-title">Add Income</div>
+          <button onclick="document.getElementById('income-modal').hidden=true" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button>
+        </div>
+        <div style="padding:24px" id="income-modal-body"></div>
+      </div>
+    </div>`;
+// ════════════════════════════════════════════════════════════
+//  BANK AND CREDIT CARDS: import the bank's CSV statement, then match each line to the books
+//  Amount sign: money into the account is positive, money out is negative (credit card: purchases negative).
+// ════════════════════════════════════════════════════════════
+window._bk = { clientId: null, accts: [], lines: [], imports: [], pools: null, acct: null, tab: 'review' };
+const BK_DAYS = 86400000;
+function bkDays(a, b) { return Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / BK_DAYS); }
+function bkIsStatementAcct(a) {
+  if (a.subtype === 'undeposited_funds') return false;
+  if (a.type === 'Liability') return a.subtype === 'credit_card';
+  return a.type === 'Asset' && (a.subtype === 'cash' || a.subtype === 'bank') && !/^cash$|petty|cash on hand/i.test(a.name || '');
+}
+async function bkLoad() {
+  const clientId = window._bk.clientId;
+  const [accts, lines, imports] = await Promise.all([
+    sb.from('accounts').select('id,account_number,name,type,subtype,is_active').eq('client_id', clientId).eq('is_active', true).in('type', ['Asset', 'Liability']).order('account_number').then(r => r.data || []),
+    bizFetchAll(() => sb.from('bank_transactions').select('id,account_id,import_id,txn_date,description,amount,balance,status,match_kind,match_id,note').eq('client_id', clientId).order('id')),
+    bizFetchAll(() => sb.from('bank_imports').select('id,account_id,filename,row_count,created_at').eq('client_id', clientId).order('id'))
+  ]);
+  const used = new Set(lines.map(l => l.account_id));
+  window._bk.accts = accts.filter(a => bkIsStatementAcct(a) || used.has(a.id));
+  window._bk.lines = lines; window._bk.imports = imports;
+}
+async function renderBank(container) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  if (!clientId) { container.innerHTML = pageShell('Bank and Credit Cards', '', '', `<div class="empty"><div class="empty-icon">🏦</div>No client selected.</div>`); return; }
+  if (window._bk.clientId !== clientId) window._bk = { clientId, accts: [], lines: [], imports: [], pools: null, acct: null, tab: 'review' };
+  window._incomeClientId = clientId;
+  container.innerHTML = pageShell('Bank and Credit Cards', STATE.isStaff ? selectedClientName() : 'Bring in your bank statements and match each line to your records.', `<button class="btn btn-secondary" onclick="bkAddAccount()">+ Add account</button>`, `<div id="bk-body"><div class="loading-block"><span class="spinner"></span> Loading…</div></div>` + BIZ_INCOME_MODAL_HTML);
+  try {
+    const pick = await sb.from('accounts').select('id,account_number,name,type').eq('client_id', clientId).eq('is_active', true).in('type', ['Expense', 'Income', 'Revenue']).order('account_number').then(r => r.data || []);
+    window._expenseAccounts = pick.filter(a => a.type === 'Expense'); window._incomeAccounts = pick.filter(a => a.type !== 'Expense').map(a => Object.assign({ account_type: a.type }, a));
+    await bkLoad();
+  } catch (e) { console.error(e); document.getElementById('bk-body').innerHTML = `<div class="alert alert-red">Could not load your bank accounts. Please refresh in a moment.</div>`; return; }
+  if (window._bk.acct && !window._bk.accts.some(a => a.id === window._bk.acct)) window._bk.acct = null;
+  if (window._bk.acct) await bkOpenAccount(window._bk.acct, true); else bkRenderList();
+}
+function bkStats(acctId) {
+  const ls = window._bk.lines.filter(l => l.account_id === acctId);
+  const dates = ls.map(l => l.txn_date).sort();
+  return { review: ls.filter(l => l.status === 'unmatched').length, matched: ls.filter(l => l.status === 'matched').length, ignored: ls.filter(l => l.status === 'ignored').length, total: ls.length, first: dates[0], last: dates[dates.length - 1] };
+}
+function bkRenderList() {
+  window._bk.acct = null;
+  const body = document.getElementById('bk-body'); if (!body) return;
+  const accts = window._bk.accts;
+  if (!accts.length) {
+    body.innerHTML = `<div class="card"><div class="card-body" style="text-align:center;padding:36px 20px"><div style="font-size:34px">🏦</div>
+      <div style="font-weight:700;font-size:16px;margin:8px 0 4px">Add your first bank account or credit card</div>
+      <div style="font-size:13px;color:var(--muted);max-width:420px;margin:0 auto 16px">Then download a statement (CSV file) from your bank's website and upload it here. We'll help you match each line to your sales and expenses.</div>
+      <button class="btn btn-primary" onclick="bkAddAccount()">+ Add account</button></div></div>`;
+    return;
+  }
+  body.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px">` + accts.map(a => {
+    const s = bkStats(a.id), card = a.type === 'Liability';
+    return `<div class="card" style="margin:0"><div class="card-body" style="padding:16px">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div style="min-width:0"><div style="font-weight:700;overflow-wrap:anywhere">${card ? '💳' : '🏦'} ${esc(a.name)}</div><div style="font-size:11px;color:var(--muted)">${card ? 'Credit card' : 'Bank account'}${a.account_number ? ' · ' + esc(a.account_number) : ''}</div></div>
+      ${s.review ? `<span style="background:#fff2d6;color:#8a5a00;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap">${s.review} to review</span>` : (s.total ? `<span style="background:#e3f5ea;color:#1f7a45;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap">✓ All matched</span>` : '')}</div>
+      <div style="font-size:12px;color:var(--muted);margin:10px 0">${s.total ? `${s.total} statement lines (${esc(s.first)} to ${esc(s.last)}) · ${s.matched} matched · ${s.ignored} ignored` : 'No statement imported yet.'}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary" onclick="bkImportOpen('${esc(a.id)}')">⬆ Import statement</button><button class="btn btn-secondary" onclick="bkOpenAccount('${esc(a.id)}')">Open</button></div></div></div>`;
+  }).join('') + `</div>`;
+}
+
+// ── account view: review / matched / ignored ──
+async function bkLoadPools(acctId) {
+  const clientId = window._bk.clientId;
+  const [deposits, income, invoices, expenses] = await Promise.all([
+    bizFetchAll(() => sb.from('deposits').select('id,deposit_date,gross,fee,net,reference,account_id').eq('client_id', clientId).eq('account_id', acctId).order('id')),
+    bizFetchAll(() => sb.from('income').select('id,income_date,amount,source,reference').eq('client_id', clientId).eq('deposit_account_id', acctId).is('deposit_id', null).order('id')),
+    bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,customer_name,issue_date,paid_at,total').eq('client_id', clientId).eq('status', 'paid').eq('deposit_account_id', acctId).is('deposit_id', null).order('id')),
+    bizFetchAll(() => sb.from('expenses').select('id,expense_date,amount,merchant,reference,deposit_id').eq('client_id', clientId).is('deposit_id', null).order('id'))
+  ]);
+  window._bk.pools = {
+    deposit: deposits.map(d => ({ kind: 'deposit', id: d.id, date: String(d.deposit_date), amt: Math.round((parseFloat(d.gross) - (parseFloat(d.fee) || 0)) * 100) / 100, label: `Deposit${d.reference ? ' ' + d.reference : ''} (${bizMoney(d.gross)}${parseFloat(d.fee) ? ' less ' + bizMoney(d.fee) + ' fee' : ''})` })),
+    income: income.map(i => ({ kind: 'income', id: i.id, date: String(i.income_date), amt: parseFloat(i.amount), label: `Income: ${i.source || ''}` })),
+    invoice: invoices.map(v => ({ kind: 'invoice', id: v.id, date: bizInvoiceIncomeDate(v), amt: parseFloat(v.total), label: `Invoice ${v.invoice_number} · ${v.customer_name || ''}` })),
+    expense: expenses.map(e => ({ kind: 'expense', id: e.id, date: String(e.expense_date), amt: -parseFloat(e.amount), label: `Expense: ${e.merchant || ''}` }))
+  };
+}
+function bkCandidates(line) {
+  const P = window._bk.pools; if (!P) return [];
+  const taken = new Set(window._bk.lines.filter(l => l.status === 'matched').map(l => l.match_kind + ':' + l.match_id));
+  const kinds = parseFloat(line.amount) > 0 ? ['deposit', 'income', 'invoice'] : ['expense'];
+  const out = [];
+  kinds.forEach(k => P[k].forEach(c => { if (!taken.has(c.kind + ':' + c.id) && Math.abs(c.amt - parseFloat(line.amount)) < 0.005 && bkDays(c.date, line.txn_date) <= 45) out.push(Object.assign({ gap: bkDays(c.date, line.txn_date) }, c)); }));
+  return out.sort((a, b) => a.gap - b.gap);
+}
+function bkMatchedLabel(l) {
+  const c = ((window._bk.pools || {})[l.match_kind] || []).find(x => x.id === l.match_id);
+  return c ? c.label : (l.match_kind || 'record');
+}
+window.bkOpenAccount = async function (acctId, quiet) {
+  const bk = window._bk; bk.acct = acctId;
+  const body = document.getElementById('bk-body'); if (!body) return;
+  if (!quiet) body.innerHTML = `<div class="loading-block"><span class="spinner"></span> Loading…</div>`;
+  try { await bkLoadPools(acctId); } catch (e) { console.error(e); body.innerHTML = `<div class="alert alert-red">Could not load this account.</div>`; return; }
+  bkRenderAccount();
+};
+function bkRenderAccount() {
+  const bk = window._bk, a = bk.accts.find(x => x.id === bk.acct), body = document.getElementById('bk-body'); if (!a || !body) return;
+  const lines = bk.lines.filter(l => l.account_id === a.id).sort((x, y) => String(y.txn_date).localeCompare(String(x.txn_date)) || String(y.id).localeCompare(String(x.id)));
+  const s = bkStats(a.id), card = a.type === 'Liability';
+  const obvious = lines.filter(l => l.status === 'unmatched' && bkCandidates(l).length === 1);
+  const tabBtn = (k, label, n) => `<button onclick="bkTab('${k}')" style="padding:8px 14px;border:0;border-bottom:3px solid ${bk.tab === k ? 'var(--navy)' : 'transparent'};background:none;font-weight:${bk.tab === k ? 700 : 500};cursor:pointer;color:var(--text)">${label} <span style="color:var(--muted);font-size:12px">(${n})</span></button>`;
+  const show = lines.filter(l => (bk.tab === 'review' ? l.status === 'unmatched' : bk.tab === 'matched' ? l.status === 'matched' : l.status === 'ignored'));
+  const btn = 'background:none;border:1px solid var(--border);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;color:var(--text)';
+  const rowHtml = l => {
+    const amt = parseFloat(l.amount), cands = l.status === 'unmatched' ? bkCandidates(l) : [];
+    let mid = '', act = '';
+    if (l.status === 'unmatched') {
+      if (cands.length === 1) { mid = `<div style="font-size:12px"><span style="color:var(--muted)">Looks like:</span> ${esc(cands[0].label)}<div style="font-size:11px;color:var(--muted)">${esc(cands[0].date)}</div></div>`; act = `<button class="bk-match" data-line="${esc(l.id)}" data-kind="${cands[0].kind}" data-id="${esc(cands[0].id)}" onclick="bkMatch(this.dataset.line,this.dataset.kind,this.dataset.id)" style="${btn};background:var(--navy);color:#fff;border-color:var(--navy)">Match</button>`; }
+      else if (cands.length > 1) { mid = `<div style="font-size:12px;color:var(--muted)">${cands.length} records could match</div>`; act = `<button class="bk-choose" data-line="${esc(l.id)}" onclick="bkChoose(this.dataset.line)" style="${btn};background:var(--navy);color:#fff;border-color:var(--navy)">Choose…</button>`; }
+      else { mid = `<div style="font-size:12px;color:var(--muted)">No matching record yet</div>`; act = `<button class="bk-add" data-line="${esc(l.id)}" onclick="bkAddRecord(this.dataset.line)" style="${btn}">${amt > 0 ? '+ Add income' : '+ Add expense'}</button>`; }
+      act += ` <button class="bk-ignore" data-line="${esc(l.id)}" onclick="bkIgnore(this.dataset.line)" style="${btn}">Ignore</button>`;
+    } else if (l.status === 'matched') {
+      mid = `<div style="font-size:12px">✓ ${esc(bkMatchedLabel(l))}</div>`; act = `<button class="bk-unmatch" data-line="${esc(l.id)}" onclick="bkUnmatch(this.dataset.line)" style="${btn}">Unmatch</button>`;
+    } else {
+      mid = `<div style="font-size:12px;color:var(--muted)">${esc(l.note || 'Ignored')}</div>`; act = `<button class="bk-unmatch" data-line="${esc(l.id)}" onclick="bkUnmatch(this.dataset.line)" style="${btn}">Review again</button>`;
+    }
+    return `<tr><td style="white-space:nowrap;font-size:12px">${esc(l.txn_date)}</td><td style="overflow-wrap:anywhere;font-weight:500">${esc(l.description)}</td>
+      <td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:${amt > 0 ? 'var(--green)' : 'var(--text)'}">${amt > 0 ? '+' : '−'}${bizMoney(Math.abs(amt))}</td><td>${mid}</td><td style="white-space:nowrap">${act}</td></tr>`;
+  };
+  const files = bk.imports.filter(i => i.account_id === a.id).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+  body.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px">
+      <div><button class="btn btn-secondary" onclick="bkRenderList()">← All accounts</button> <b style="margin-left:8px;font-size:16px">${card ? '💳' : '🏦'} ${esc(a.name)}</b></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${obvious.length ? `<button class="btn btn-secondary" id="bk-all" onclick="bkMatchAll()">✨ Match all obvious (${obvious.length})</button>` : ''}<button class="btn btn-primary" onclick="bkImportOpen('${esc(a.id)}')">⬆ Import statement</button></div></div>
+    <div class="card" style="padding:0"><div style="display:flex;flex-wrap:wrap;border-bottom:1px solid var(--border)">${tabBtn('review', 'To review', s.review)}${tabBtn('matched', 'Matched', s.matched)}${tabBtn('ignored', 'Ignored', s.ignored)}</div>
+      <div style="overflow-x:auto">${show.length ? `<table class="data-table" style="min-width:720px"><thead><tr><th>Date</th><th>Bank description</th><th style="text-align:right">Amount</th><th>In your books</th><th></th></tr></thead><tbody>${show.map(rowHtml).join('')}</tbody></table>`
+        : `<div class="empty" style="padding:34px 20px"><div class="empty-icon">${bk.tab === 'review' && s.total ? '🎉' : '📄'}</div>${bk.tab === 'review' ? (s.total ? 'Everything is matched or ignored.' : 'No statement lines yet. Use “Import statement” to add some.') : 'Nothing here yet.'}</div>`}</div></div>
+    ${files.length ? `<div style="margin-top:14px;font-size:12px;color:var(--muted)"><b>Files imported:</b> ${files.map(f => `${esc(f.filename || 'statement')} (${f.row_count} lines, ${esc(String(f.created_at).slice(0, 10))}) <button class="bk-delimp" data-id="${esc(f.id)}" onclick="bkDeleteImport(this.dataset.id)" style="background:none;border:0;color:var(--red);cursor:pointer;font-size:12px">remove</button>`).join(' · ')}</div>` : ''}
+    <div style="margin-top:10px;font-size:12px;color:var(--muted)">Transfers between your own accounts (like a credit card payment) — choose <b>Ignore</b>.</div>`;
+}
+window.bkRenderList = bkRenderList;
+window.bkTab = function (k) { window._bk.tab = k; bkRenderAccount(); };
+async function bkReload() { await bkLoad(); await bkLoadPools(window._bk.acct); bkRenderAccount(); }
+window.bkMatch = async function (lineId, kind, id) {
+  const { error } = await sb.rpc('match_bank_transaction', { p_txn: lineId, p_kind: kind, p_id: id });
+  if (error) { alert('Could not match: ' + error.message); return; }
+  await bkReload();
+};
+window.bkMatchAll = async function () {
+  const bk = window._bk, todo = bk.lines.filter(l => l.account_id === bk.acct && l.status === 'unmatched').map(l => ({ l, c: bkCandidates(l) })).filter(x => x.c.length === 1);
+  const used = new Set(); let done = 0, failed = 0;
+  for (const { l, c } of todo) {
+    const key = c[0].kind + ':' + c[0].id; if (used.has(key)) continue; used.add(key);
+    const { error } = await sb.rpc('match_bank_transaction', { p_txn: l.id, p_kind: c[0].kind, p_id: c[0].id });
+    if (error) failed++; else done++;
+  }
+  await bkReload(); showToast(`✓ Matched ${done} line${done === 1 ? '' : 's'}` + (failed ? ` (${failed} could not be matched)` : ''), failed ? 'gold' : 'green');
+};
+window.bkChoose = function (lineId) {
+  const l = window._bk.lines.find(x => x.id === lineId); if (!l) return;
+  const cands = bkCandidates(l);
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'bk-choose';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:480px"><div class="modal-header"><h3>Which one is it?</h3><button class="modal-close" onclick="closeModal('bk-choose')" aria-label="Close">×</button></div>
+    <div class="modal-body"><div style="font-size:13px;margin-bottom:10px">${esc(l.txn_date)} · ${esc(l.description)} · <b>${bizMoney(Math.abs(l.amount))}</b></div>
+    ${cands.map(c => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--border)"><div style="font-size:13px;min-width:0;overflow-wrap:anywhere">${esc(c.label)}<div style="font-size:11px;color:var(--muted)">${esc(c.date)}</div></div>
+      <button class="btn btn-primary bk-pick" data-kind="${c.kind}" data-id="${esc(c.id)}" onclick="bkPick('${esc(l.id)}',this.dataset.kind,this.dataset.id)">Match</button></div>`).join('')}</div></div>`;
+  document.body.appendChild(bd); bd.addEventListener('click', e => { if (e.target === bd) closeModal('bk-choose'); });
+};
+window.bkPick = async function (lineId, kind, id) { closeModal('bk-choose'); await bkMatch(lineId, kind, id); };
+window.bkUnmatch = async function (lineId) {
+  const { error } = await sb.rpc('unmatch_bank_transaction', { p_txn: lineId });
+  if (error) { alert('Could not unmatch: ' + error.message); return; }
+  await bkReload();
+};
+window.bkIgnore = async function (lineId) {
+  const note = prompt('Ignore this line. Add a short note (optional):', 'Transfer between my accounts');
+  if (note === null) return;
+  const { error } = await sb.rpc('ignore_bank_transaction', { p_txn: lineId, p_note: note });
+  if (error) { alert('Could not ignore: ' + error.message); return; }
+  await bkReload();
+};
+window.bkDeleteImport = async function (id) {
+  if (!confirm('Remove this imported file and its statement lines? (Not possible if some lines are matched.)')) return;
+  const { error } = await sb.rpc('delete_bank_import', { p_import: id });
+  if (error) { alert(error.message); return; }
+  await bkReload();
+};
+// add the missing record using the normal forms, pre-filled from the bank line
+window.bkAddRecord = function (lineId) {
+  const l = window._bk.lines.find(x => x.id === lineId); if (!l) return;
+  const amt = Math.abs(parseFloat(l.amount));
+  if (parseFloat(l.amount) > 0) openIncomeModal(null, { income_date: l.txn_date, amount: amt, source: l.description, payment_method: 'Bank Transfer', deposit_account_id: window._bk.acct });
+  else openExpenseModal({ expense_date: l.txn_date, amount: amt, merchant: l.description });
+};
+
+// ── add a bank / credit card account ──
+window.bkAddAccount = function () {
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'bk-acct';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:420px"><div class="modal-header"><h3>Add an account</h3><button class="modal-close" onclick="closeModal('bk-acct')" aria-label="Close">×</button></div>
+    <div class="modal-body"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Type</label>
+      <select id="bk-a-kind" class="input" style="width:100%;box-sizing:border-box;margin-bottom:12px"><option value="bank">🏦 Bank account (checking, savings)</option><option value="credit_card">💳 Credit card</option></select>
+      <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Name</label>
+      <input id="bk-a-name" class="input" style="width:100%;box-sizing:border-box" placeholder="e.g. Chase Business Checking">
+      <div id="bk-a-err" style="color:var(--red);font-size:13px;margin-top:8px"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('bk-acct')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button><button class="btn btn-primary" id="bk-a-save" onclick="bkSaveAccount()">Add account</button></div></div>`;
+  document.body.appendChild(bd);
+};
+window.bkSaveAccount = async function () {
+  const name = document.getElementById('bk-a-name').value.trim(), kind = document.getElementById('bk-a-kind').value, err = document.getElementById('bk-a-err');
+  if (!name) { err.textContent = 'Please enter a name.'; return; }
+  document.getElementById('bk-a-save').disabled = true;
+  const { error } = await sb.rpc('add_statement_account', { p_client: window._bk.clientId, p_name: name, p_kind: kind });
+  if (error) { document.getElementById('bk-a-save').disabled = false; err.textContent = error.message; return; }
+  closeModal('bk-acct'); await bkLoad(); bkRenderList();
+};
+
+// ── statement import (CSV) ──
+function bkParseCsv(text) {
+  text = String(text || '').replace(/^﻿/, '');
+  const first = text.split(/\r?\n/).find(l => l.trim()) || '';
+  const delim = [',', ';', '\t'].map(d => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === delim) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(c => c.trim() !== '')) rows.push(row); row = []; }
+    else cur += ch;
+  }
+  row.push(cur); if (row.some(c => c.trim() !== '')) rows.push(row);
+  return rows.map(r => r.map(c => c.trim()));
+}
+function bkParseDate(s) {
+  s = String(s || '').trim(); if (!s) return null;
+  let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/); let y, mo, d;
+  if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/))) { mo = +m[1]; d = +m[2]; y = +m[3]; if (y < 100) y += 2000; }
+  else { const t = Date.parse(s + ' 12:00'); if (isNaN(t)) return null; const dt = new Date(t); y = dt.getFullYear(); mo = dt.getMonth() + 1; d = dt.getDate(); }
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1990 || y > 2100) return null;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+function bkParseAmount(s) {
+  s = String(s == null ? '' : s).trim(); if (!s) return null;
+  let neg = /^\(.*\)$/.test(s) || /^-/.test(s) || /-$/.test(s) || /\bDR\b/i.test(s);
+  const n = parseFloat(s.replace(/[^0-9.]/g, '')); if (isNaN(n)) return null;
+  return neg ? -n : n;
+}
+function bkGuessCols(rows) {
+  let h = rows.findIndex(r => r.filter(c => /date|description|amount|debit|credit|balance|memo|payee/i.test(c)).length >= 2); if (h < 0) h = 0;
+  const hdr = rows[h] || [], find = re => { const i = hdr.findIndex(c => re.test(c)); return i; };
+  const amt = hdr.findIndex(c => /^(amount|amt|transaction amount)$/i.test(c));
+  return { header: h, date: find(/date|posted/i), desc: find(/desc|memo|payee|details|name|narrative/i), amt, debit: find(/debit|withdraw|paid out|money out/i), credit: find(/credit|deposit|paid in|money in/i), bal: find(/balance/i) };
+}
+window.bkImportOpen = function (acctId) {
+  const a = window._bk.accts.find(x => x.id === acctId); if (!a) return;
+  window._bkImp = { acctId, rows: null, file: '', card: a.type === 'Liability' };
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'bk-import';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:640px"><div class="modal-header"><h3>⬆ Import statement — ${esc(a.name)}</h3><button class="modal-close" onclick="closeModal('bk-import')" aria-label="Close">×</button></div>
+    <div class="modal-body" id="bk-imp-body"><p style="font-size:13px;color:var(--muted);margin:0 0 12px">On your bank's website, look for <b>Download</b> or <b>Export</b> on your transactions and choose <b>CSV</b>. Then pick that file here. Lines you already imported are skipped automatically.</p>
+      <label for="bk-file" style="display:flex;align-items:center;gap:10px;padding:16px;border:2px dashed var(--border);border-radius:8px;cursor:pointer;font-size:13px;color:var(--muted)"><span>📄</span><span id="bk-file-name">Tap to choose a CSV file…</span></label>
+      <input id="bk-file" type="file" accept=".csv,.txt,text/csv" style="display:none" onchange="bkFilePicked(this)">
+      <div id="bk-imp-err" style="color:var(--red);font-size:13px;margin-top:8px"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('bk-import')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button><button class="btn btn-primary" id="bk-imp-go" onclick="bkImportGo()" disabled>Import</button></div></div>`;
+  document.body.appendChild(bd);
+};
+window.bkFilePicked = async function (inp) {
+  const f = inp.files && inp.files[0], err = document.getElementById('bk-imp-err'); err.textContent = '';
+  if (!f) return;
+  if (f.size > 5 * 1024 * 1024) { err.textContent = 'That file is too large (5 MB limit).'; return; }
+  if (/\.pdf$/i.test(f.name)) { err.textContent = 'PDF statements cannot be read yet. Please download the CSV version from your bank.'; return; }
+  let text; try { text = await f.text(); } catch (e) { err.textContent = 'Could not read that file.'; return; }
+  const rows = bkParseCsv(text);
+  if (rows.length < 2) { err.textContent = 'That file looks empty or is not a CSV.'; return; }
+  window._bkImp.rows = rows; window._bkImp.file = f.name; window._bkImp.g = bkGuessCols(rows);
+  bkImportMapUi();
+};
+function bkImportMapUi() {
+  const I = window._bkImp, hdr = I.rows[I.g.header] || [], g = I.g;
+  const opts = (sel, none) => `<option value="-1">${none || '— none —'}</option>` + hdr.map((h, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${esc(h || 'Column ' + (i + 1))}</option>`).join('');
+  const lab = 'font-size:12px;font-weight:600;display:block;margin-bottom:4px', sel = 'width:100%;box-sizing:border-box;min-width:0';
+  document.getElementById('bk-imp-body').innerHTML = `<div style="font-size:13px;margin-bottom:10px">File: <b>${esc(I.file)}</b> · ${I.rows.length - g.header - 1} rows found. Check that the columns are right:</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;margin-bottom:10px">
+      <div><label style="${lab}">Date *</label><select id="bk-c-date" class="input" style="${sel}" onchange="bkPreview()">${opts(g.date, '— choose —')}</select></div>
+      <div><label style="${lab}">Description</label><select id="bk-c-desc" class="input" style="${sel}" onchange="bkPreview()">${opts(g.desc)}</select></div>
+      <div><label style="${lab}">Amount (one column)</label><select id="bk-c-amt" class="input" style="${sel}" onchange="bkPreview()">${opts(g.amt, '— I have separate columns —')}</select></div>
+      <div><label style="${lab}">Money out column</label><select id="bk-c-debit" class="input" style="${sel}" onchange="bkPreview()">${opts(g.debit)}</select></div>
+      <div><label style="${lab}">Money in column</label><select id="bk-c-credit" class="input" style="${sel}" onchange="bkPreview()">${opts(g.credit)}</select></div>
+      <div><label style="${lab}">Balance (optional)</label><select id="bk-c-bal" class="input" style="${sel}" onchange="bkPreview()">${opts(g.bal)}</select></div></div>
+    <div style="margin-bottom:10px"><label style="${lab}">In the Amount column, money you spent is shown as</label>
+      <select id="bk-flip" class="input" style="${sel}" onchange="bkPreview()"><option value="neg" ${I.card ? '' : 'selected'}>a negative number (most banks)</option><option value="pos" ${I.card ? 'selected' : ''}>a positive number (common on credit cards)</option></select></div>
+    <div id="bk-prev"></div><div id="bk-imp-err" style="color:var(--red);font-size:13px;margin-top:8px"></div>`;
+  bkPreview();
+}
+function bkBuildLines() {
+  const I = window._bkImp, g = I.g, v = id => parseInt(document.getElementById(id).value, 10);
+  const cDate = v('bk-c-date'), cDesc = v('bk-c-desc'), cAmt = v('bk-c-amt'), cOut = v('bk-c-debit'), cIn = v('bk-c-credit'), cBal = v('bk-c-bal'), flip = document.getElementById('bk-flip').value === 'pos';
+  const out = [], seen = {}; let skipped = 0;
+  I.rows.slice(g.header + 1).forEach(r => {
+    const date = cDate >= 0 ? bkParseDate(r[cDate]) : null; let amt = null;
+    if (cAmt >= 0) { amt = bkParseAmount(r[cAmt]); if (amt != null && flip) amt = -amt; }
+    else if (cOut >= 0 || cIn >= 0) { const o = cOut >= 0 ? bkParseAmount(r[cOut]) : null, i = cIn >= 0 ? bkParseAmount(r[cIn]) : null; if (o != null || i != null) amt = Math.abs(i || 0) - Math.abs(o || 0); }
+    if (!date || amt == null || Math.abs(amt) < 0.005) { if (r.some(c => c)) skipped++; return; }
+    amt = Math.round(amt * 100) / 100;
+    const desc = (cDesc >= 0 ? r[cDesc] : '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const base = `${date}|${amt.toFixed(2)}|${desc.toLowerCase()}`; seen[base] = (seen[base] || 0) + 1;
+    const bal = cBal >= 0 ? bkParseAmount(r[cBal]) : null;
+    out.push({ txn_date: date, description: desc, amount: amt, balance: bal == null ? null : Math.round(bal * 100) / 100, line_key: `${base}|${seen[base]}` });
+  });
+  return { lines: out, skipped };
+}
+window.bkPreview = function () {
+  const { lines, skipped } = bkBuildLines(), box = document.getElementById('bk-prev'), go = document.getElementById('bk-imp-go');
+  const inn = lines.filter(l => l.amount > 0).reduce((t, l) => t + l.amount, 0), outt = lines.filter(l => l.amount < 0).reduce((t, l) => t + l.amount, 0);
+  window._bkImp.lines = lines; go.disabled = !lines.length;
+  box.innerHTML = !lines.length ? `<div class="alert alert-red">No usable rows yet. Pick the Date column and the Amount (or money in/out) columns.</div>` :
+    `<div style="font-size:13px;margin-bottom:6px"><b>${lines.length}</b> lines · money in <b style="color:var(--green)">${bizMoney(inn)}</b> · money out <b>${bizMoney(Math.abs(outt))}</b>${skipped ? ` · <span style="color:var(--muted)">${skipped} unreadable rows skipped</span>` : ''}</div>
+     <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px"><table class="data-table" style="font-size:12px"><tbody>${lines.slice(0, 5).map(l => `<tr><td style="white-space:nowrap">${esc(l.txn_date)}</td><td style="overflow-wrap:anywhere">${esc(l.description)}</td><td style="text-align:right;white-space:nowrap;color:${l.amount > 0 ? 'var(--green)' : 'var(--text)'}">${l.amount > 0 ? '+' : '−'}${bizMoney(Math.abs(l.amount))}</td></tr>`).join('')}</tbody></table></div>
+     <div style="font-size:11px;color:var(--muted);margin-top:4px">First 5 lines shown. Money in should be green (+). If it's the other way around, change the “money you spent” choice above.</div>`;
+};
+window.bkImportGo = async function () {
+  const I = window._bkImp, a = window._bk.accts.find(x => x.id === I.acctId), lines = I.lines || [], err = document.getElementById('bk-imp-err'), go = document.getElementById('bk-imp-go');
+  if (!lines.length) return; go.disabled = true; err.textContent = '';
+  const clientId = window._bk.clientId, user = (await sb.auth.getUser()).data.user;
+  const { data: imp, error: e1 } = await sb.from('bank_imports').insert({ client_id: clientId, account_id: I.acctId, filename: I.file.slice(0, 200), row_count: 0, imported_by: user?.id || null }).select().single();
+  if (e1 || !imp) { go.disabled = false; err.textContent = 'Could not start the import: ' + (e1?.message || ''); return; }
+  let added = 0;
+  for (let i = 0; i < lines.length; i += 400) {
+    const chunk = lines.slice(i, i + 400).map(l => Object.assign({ client_id: clientId, account_id: I.acctId, import_id: imp.id }, l));
+    const { data, error } = await sb.from('bank_transactions').upsert(chunk, { onConflict: 'account_id,line_key', ignoreDuplicates: true }).select('id');
+    if (error) { go.disabled = false; err.textContent = 'Import stopped: ' + error.message; await sb.rpc('delete_bank_import', { p_import: imp.id }); return; }
+    added += (data || []).length;
+  }
+  if (!added) await sb.rpc('delete_bank_import', { p_import: imp.id });
+  else await sb.from('bank_imports').update({ row_count: added }).eq('id', imp.id);
+  closeModal('bk-import');
+  const dup = lines.length - added;
+  showToast(`✓ Imported ${added} new line${added === 1 ? '' : 's'}` + (dup ? ` (${dup} already imported)` : ''), 'green');
+  window._bk.tab = 'review'; await bkLoad(); await bkOpenAccount(I.acctId, true);
+};
+
+
 // ════════════════════════════════════════════════════════════
 //  DEPOSITS: where received money went, and grouping cash/checks into one bank deposit
 //  deposit_account_id = account the money landed in (bank, till, or the "Undeposited Funds" holding account)
@@ -7316,6 +7665,7 @@ const INCOME_CATEGORIES = [
 
 async function renderIncome(container) {
   if (STATE.currentScreen === 'biztransactions') return renderTransactions(container);
+  if (STATE.currentScreen === 'bizbank') return renderBank(container);
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const addBtn = `<button class="btn btn-secondary" onclick="openIncomeModal()">+ Add Income</button>`;
@@ -7433,10 +7783,10 @@ window.incPayChanged = function () {
   const sel = document.getElementById('inc-deposit'); if (!sel || sel.disabled) return;
   sel.value = bizDefaultDeposit(document.getElementById('inc-payment')?.value);
 };
-window.openIncomeModal = async function(id) {
+window.openIncomeModal = async function(id, prefill) {
   window._depTouched = false; window._incEditing = !!id;
   try { await bizLoadDepositAccounts(window._incomeClientId); } catch (e) { /* form still works without it */ }
-  let row = null;
+  let row = prefill || null;
   if (id) {
     const { data } = await sb.from('income').select('*').eq('id', id).single();
     row = data;
