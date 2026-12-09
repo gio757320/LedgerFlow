@@ -502,7 +502,23 @@ tr:hover td { background: rgba(46,158,107,.04); }
         </select>
       </div>
 
-      <div class="nav-section">
+      <!-- Business client menu (shown only to business clients; staff and partners use the sections below) -->
+      <div class="nav-section" id="nav-biz-section" hidden>
+        <button class="nav-item" data-screen="dashboard"><span class="icon">📊</span> Dashboard</button>
+        <button class="nav-item" data-screen="bizbank"><span class="icon">🏦</span> Bank and Credit Cards</button>
+        <button class="nav-item" data-screen="biztransactions"><span class="icon">🔁</span> Transactions</button>
+        <button class="nav-item" data-screen="bizitems"><span class="icon">📦</span> Items and Inventory</button>
+        <button class="nav-item" data-screen="invoices"><span class="icon">🧾</span> Sales (Invoices)</button>
+        <button class="nav-item" data-screen="expenses"><span class="icon">💸</span> Expenses &ndash; Bills</button>
+        <button class="nav-item" data-screen="contacts"><span class="icon">👥</span> Customers</button>
+        <button class="nav-item" data-screen="bizvendors"><span class="icon">🏪</span> Vendors</button>
+        <button class="nav-item" data-screen="bizemployees"><span class="icon">🧑‍💼</span> Employees</button>
+        <button class="nav-item" data-screen="biztaxes"><span class="icon">🧮</span> Taxes</button>
+        <button class="nav-item" data-screen="messages" id="nav-biz-messages-btn"><span class="icon">💬</span> Message Center</button>
+        <button class="nav-item" data-screen="tax" id="nav-biz-incometax-btn"><span class="icon">🏛</span> Income Tax</button>
+      </div>
+
+      <div class="nav-section" id="nav-main-section">
         <div class="nav-label">Main</div>
         <button class="nav-item active" data-screen="dashboard" id="nav-dashboard-btn">
           <span class="icon">📊</span> <span id="nav-dashboard-label">Dashboard</span>
@@ -1223,6 +1239,18 @@ function showApp() {
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
     const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
     if (bizTaxBtn) bizTaxBtn.hidden = !(isBusiness && (hasTax || STATE.isMember));
+    // Business owners get the new full menu; partners/extra logins keep the documents-only menu below
+    const bizMenu = isBusiness && !STATE.isMember;
+    const bizSec = document.getElementById('nav-biz-section'), mainSec = document.getElementById('nav-main-section');
+    if (bizSec) bizSec.hidden = !bizMenu;
+    if (mainSec) mainSec.hidden = bizMenu;
+    if (bizMenu) {
+      const incTax = document.getElementById('nav-biz-incometax-btn');
+      if (incTax) incTax.hidden = !hasTax;
+      // the unread-messages badge follows the Message Center button
+      const mb = document.getElementById('nav-messages-badge'), bm = document.getElementById('nav-biz-messages-btn');
+      if (mb && bm && mb.parentElement !== bm) bm.appendChild(mb);
+    }
 
     // Journal Entries — only for bookkeeping or payroll clients
     const journalBtn = document.getElementById('nav-journal-btn');
@@ -1431,6 +1459,9 @@ function renderScreen(screen) {
       break;
     case 'cp-integrations':
       renderClientIntegrations(container);
+      break;
+    case 'bizbank': case 'biztransactions': case 'bizitems': case 'bizvendors': case 'bizemployees': case 'biztaxes':
+      renderBizComingSoon(container, screen);
       break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
@@ -2493,6 +2524,278 @@ async function renderClientIntegrations(container) {
 }
 
 // ── CLIENT PORTAL DASHBOARD ────────────────────────────────
+// ════════════════════════════════════════════════════════════
+//  BUSINESS CLIENT DASHBOARD — SNAPSHOT CHARTS (inline SVG, no libraries)
+// ════════════════════════════════════════════════════════════
+const BIZ_C = { income: '#2e9e6b', expense: '#d9822b', prev: '#9aa7b8', cur: '#2563eb', grid: '#e8edf3', text: '#6b7a8f', ink: '#1a2535' };
+const BIZ_PIE = ['#2563eb', '#2e9e6b', '#d9822b', '#8b5cf6', '#d94f4f', '#0ea5b7', '#c9963a', '#9aa7b8'];
+const BIZ_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function bizMoney(n) {
+  return (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function bizCompact(n) {
+  const a = Math.abs(n);
+  if (a >= 1e6) return '$' + (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (a >= 1e3) return '$' + (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+  return '$' + Math.round(n);
+}
+function bizNiceMax(v) {
+  if (!(v > 0)) return 100;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+async function bizFetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+function bizMonthly(rows, dateKey, amtKey, year) {
+  const arr = new Array(12).fill(0);
+  rows.forEach(r => {
+    const d = String(r[dateKey] || '');
+    if (+d.slice(0, 4) === year) arr[+d.slice(5, 7) - 1] += parseFloat(r[amtKey] || 0);
+  });
+  return arr;
+}
+// Shared chart frame: grid + y labels + month labels. Returns {svgOpen, x, y, pw, ph, L, T}
+function bizFrame(max, label, W = 420, H = 210) {
+  const L = 44, R = 8, T = 10, B = 24, pw = W - L - R, ph = H - T - B;
+  const y = v => T + ph * (1 - v / max);
+  const x = i => L + pw * (i + 0.5) / 12;
+  let g = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = max * i / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${BIZ_C.grid}" stroke-width="1"/>` +
+         `<text x="${L - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="10" fill="${BIZ_C.text}">${bizCompact(v)}</text>`;
+  }
+  BIZ_MON.forEach((m, i) => { g += `<text x="${x(i)}" y="${H - 7}" text-anchor="middle" font-size="10" fill="${BIZ_C.text}">${m}</text>`; });
+  return { W, H, L, R, T, pw, ph, x, y, grid: g,
+    open: `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="${esc(label)}">` };
+}
+function bizBars(series, label, W, H) {
+  const max = bizNiceMax(Math.max(0, ...series.flatMap(s => s.values)));
+  const f = bizFrame(max, label, W, H);
+  const gw = f.pw / 12, bw = gw * 0.34;
+  let bars = '';
+  series.forEach((s, k) => {
+    s.values.forEach((v, i) => {
+      if (!(v > 0)) return;
+      const bx = f.x(i) + (k === 0 ? -bw - 0.5 : 0.5);
+      bars += `<rect x="${bx}" y="${f.y(v)}" width="${bw}" height="${f.y(0) - f.y(v)}" rx="1.5" fill="${s.color}"><title>${BIZ_MON[i]} · ${esc(s.name)}: ${bizMoney(v)}</title></rect>`;
+    });
+  });
+  return f.open + f.grid + bars + '</svg>';
+}
+function bizLines(series, label) {
+  const max = bizNiceMax(Math.max(0, ...series.flatMap(s => s.values.filter(v => v != null))));
+  const f = bizFrame(max, label);
+  let out = '';
+  series.forEach(s => {
+    const pts = s.values.map((v, i) => v == null ? null : [f.x(i), f.y(v), v, i]).filter(Boolean);
+    if (!pts.length) return;
+    out += `<polyline fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''} points="${pts.map(p => p[0] + ',' + p[1]).join(' ')}"/>`;
+    pts.forEach(p => { out += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#fff" stroke="${s.color}" stroke-width="2"><title>${BIZ_MON[p[3]]} · ${esc(s.name)}: ${bizMoney(p[2])}</title></circle>`; });
+  });
+  return f.open + f.grid + out + '</svg>';
+}
+function bizDonut(slices, totalLabel) {
+  const total = slices.reduce((s, x) => s + x.value, 0);
+  const R = 62, C = 2 * Math.PI * R;
+  let off = 0, arcs = '';
+  slices.forEach(s => {
+    const len = C * s.value / total;
+    arcs += `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${s.color}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"><title>${esc(s.name)}: ${bizMoney(s.value)} (${(100 * s.value / total).toFixed(1)}%)</title></circle>`;
+    off += len;
+  });
+  return `<svg viewBox="0 0 180 180" style="width:100%;max-width:190px;height:auto;display:block" role="img" aria-label="Expenses by category">${arcs}` +
+    `<text x="90" y="84" text-anchor="middle" font-size="10" fill="${BIZ_C.text}">${esc(totalLabel)}</text>` +
+    `<text x="90" y="102" text-anchor="middle" font-size="14" font-weight="700" fill="${BIZ_C.ink}">${bizCompact(total)}</text></svg>`;
+}
+function bizLegend(items) {
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:${BIZ_C.text};margin-bottom:8px">` +
+    items.map(i => `<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:10px;height:10px;border-radius:${i.dash ? '2px' : '3px'};background:${i.color};display:inline-block"></span>${esc(i.name)}</span>`).join('') + '</div>';
+}
+function bizCard(title, sub, body, span) {
+  return `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:16px 18px;min-width:0;${span ? 'grid-column:1/-1;' : ''}">` +
+    `<div style="font-size:13px;font-weight:700;color:${BIZ_C.ink}">${esc(title)}</div>` +
+    `<div style="font-size:11.5px;color:${BIZ_C.text};margin:2px 0 12px">${sub || ''}</div>${body}</div>`;
+}
+function bizEmpty(msg) {
+  return `<div style="padding:26px 8px;text-align:center;font-size:12.5px;color:${BIZ_C.text}">${esc(msg)}</div>`;
+}
+function bizChange(cur, prev, neutral) {
+  if (!(prev > 0)) return '';
+  const p = (cur - prev) / prev * 100;
+  return ` <span style="font-weight:600;color:${neutral ? BIZ_C.text : (p >= 0 ? '#2e9e6b' : '#d94f4f')}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(0)}%</span>`;
+}
+
+async function renderBizCharts(c) {
+  const host = document.getElementById('biz-charts');
+  if (!host) return;
+  host.innerHTML = `<div style="padding:18px;text-align:center"><span class="spinner"></span></div>`;
+  const now = new Date();
+  const Y = now.getFullYear(), curMonth = now.getMonth();
+  const todayStr = `${Y}-${String(curMonth + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  let inc, exp, invs, accts, lines;
+  try {
+    [inc, exp, invs, accts] = await Promise.all([
+      bizFetchAll(() => sb.from('income').select('id,income_date,amount').eq('client_id', c.id).gte('income_date', `${Y - 1}-01-01`).order('id')),
+      bizFetchAll(() => sb.from('expenses').select('id,expense_date,amount,category').eq('client_id', c.id).gte('expense_date', `${Y - 1}-01-01`).order('id')),
+      bizFetchAll(() => sb.from('client_invoices').select('id,customer_name,total,due_date,status').eq('client_id', c.id).eq('status', 'sent').order('id')),
+      sb.from('accounts').select('id,account_number,name,type,subtype').eq('client_id', c.id).in('subtype', ['cash', 'credit_card']).order('account_number').then(r => r.data || [])
+    ]);
+    const ids = accts.map(a => a.id);
+    lines = ids.length
+      ? await bizFetchAll(() => sb.from('journal_lines').select('id,account_id,debit,credit,journal_entries!inner(status)').in('account_id', ids).eq('journal_entries.status', 'posted').order('id'))
+      : [];
+  } catch (e) {
+    console.error('Business charts failed', e);
+    host.innerHTML = `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:18px;font-size:13px;color:${BIZ_C.text}">The business snapshot could not be loaded right now. Please refresh in a moment.</div>`;
+    return;
+  }
+
+  // ── Numbers ──
+  const incCur = bizMonthly(inc, 'income_date', 'amount', Y), incPrev = bizMonthly(inc, 'income_date', 'amount', Y - 1);
+  const expCur = bizMonthly(exp, 'expense_date', 'amount', Y), expPrev = bizMonthly(exp, 'expense_date', 'amount', Y - 1);
+  const sum = (a, to) => a.slice(0, to + 1).reduce((s, v) => s + v, 0);
+  const ytdInc = sum(incCur, curMonth), ytdExp = sum(expCur, curMonth);
+  const ytdIncPrev = sum(incPrev, curMonth), ytdExpPrev = sum(expPrev, curMonth);
+  const upTo = arr => arr.map((v, i) => i <= curMonth ? v : null);
+  const hasMoney = inc.length || exp.length;
+
+  const kpi = (lab, val, sub, color) => `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:14px 16px;min-width:0">` +
+    `<div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:${BIZ_C.text};margin-bottom:5px">${lab}</div>` +
+    `<div style="font-size:20px;font-weight:700;color:${color};font-variant-numeric:tabular-nums;overflow-wrap:anywhere">${val}</div>` +
+    `<div style="font-size:11px;color:${BIZ_C.text};margin-top:3px">${sub}</div></div>`;
+  const kpis = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;margin-bottom:12px">` +
+    kpi(`Income ${Y}`, bizMoney(ytdInc), `year to date${bizChange(ytdInc, ytdIncPrev)}`, BIZ_C.income) +
+    kpi(`Expenses ${Y}`, bizMoney(ytdExp), `year to date${bizChange(ytdExp, ytdExpPrev, true)}`, BIZ_C.expense) +
+    kpi('Net', bizMoney(ytdInc - ytdExp), 'income minus expenses', ytdInc - ytdExp >= 0 ? BIZ_C.ink : '#d94f4f') + '</div>';
+
+  // 1. Income & expenses tracker
+  const tracker = bizCard('Income and expenses', `Monthly, ${Y}`,
+    hasMoney
+      ? bizLegend([{ name: 'Income', color: BIZ_C.income }, { name: 'Expenses', color: BIZ_C.expense }]) +
+        `<div class="bz-lg">${bizBars([{ name: 'Income', color: BIZ_C.income, values: incCur }, { name: 'Expenses', color: BIZ_C.expense, values: expCur }], `Income and expenses by month, ${Y}`, 960, 260)}</div>` +
+        `<div class="bz-sm">${bizBars([{ name: 'Income', color: BIZ_C.income, values: incCur }, { name: 'Expenses', color: BIZ_C.expense, values: expCur }], `Income and expenses by month, ${Y}`)}</div>`
+      : bizEmpty('No income or expenses recorded yet.'), true);
+
+  // 2/3. Year comparisons
+  const cmp = (title, cur, prev, ytdC, ytdP, colorCur, what, neutral) => bizCard(title, `${Y} vs ${Y - 1}, year to date: <b style="color:${BIZ_C.ink}">${bizMoney(ytdC)}</b> vs ${bizMoney(ytdP)}${bizChange(ytdC, ytdP, neutral)}`,
+    (sum(cur, 11) + sum(prev, 11)) > 0
+      ? bizLegend([{ name: String(Y), color: colorCur }, { name: String(Y - 1), color: BIZ_C.prev, dash: true }]) + bizLines([{ name: String(Y - 1), color: BIZ_C.prev, dash: true, values: prev }, { name: String(Y), color: colorCur, values: upTo(cur) }], `${what} comparison, ${Y} and ${Y - 1}`)
+      : bizEmpty(`No ${what.toLowerCase()} recorded yet.`));
+  const incCmp = cmp('Income comparison', incCur, incPrev, ytdInc, ytdIncPrev, BIZ_C.income, 'Income');
+  const expCmp = cmp('Expenses comparison', expCur, expPrev, ytdExp, ytdExpPrev, BIZ_C.expense, 'Expenses', true);
+
+  // 4. Customers with pending balance
+  const byCust = {};
+  invs.forEach(i => {
+    const k = (i.customer_name || '').trim() || 'Unnamed customer';
+    const o = byCust[k] || (byCust[k] = { name: k, total: 0, n: 0, overdue: false });
+    o.total += parseFloat(i.total || 0); o.n++;
+    if (i.due_date && i.due_date < todayStr) o.overdue = true;
+  });
+  const custs = Object.values(byCust).sort((a, b) => b.total - a.total);
+  const custTotal = custs.reduce((s, x) => s + x.total, 0), custMax = custs.length ? custs[0].total : 1;
+  const custBody = custs.length
+    ? custs.slice(0, 6).map(x => `<div style="padding:8px 0;border-bottom:1px solid #f0f0eb">` +
+        `<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px"><span style="min-width:0;overflow-wrap:anywhere;color:${BIZ_C.ink};font-weight:600">${esc(x.name)}${x.overdue ? ` <span style="font-size:10.5px;font-weight:700;color:#b03a3a;background:#fdeaea;border-radius:8px;padding:1px 7px;margin-left:4px">Overdue</span>` : ''}</span>` +
+        `<span style="font-variant-numeric:tabular-nums;font-weight:700;color:${BIZ_C.ink}">${bizMoney(x.total)}</span></div>` +
+        `<div style="height:5px;background:#eef2f6;border-radius:3px;margin-top:6px"><div style="height:5px;width:${Math.max(4, 100 * x.total / custMax)}%;background:${x.overdue ? '#d94f4f' : BIZ_C.cur};border-radius:3px"></div></div>` +
+        `<div style="font-size:11px;color:${BIZ_C.text};margin-top:3px">${x.n} open invoice${x.n === 1 ? '' : 's'}</div></div>`).join('') +
+      (custs.length > 6 ? `<div style="font-size:12px;color:${BIZ_C.text};padding-top:8px">+ ${custs.length - 6} more customers</div>` : '')
+    : bizEmpty('No customers owe you right now.');
+  const custCard = bizCard('Customers with a pending balance', custs.length ? `Total owed: <b style="color:${BIZ_C.ink}">${bizMoney(custTotal)}</b>` : '', custBody);
+
+  // 5. Account balances
+  const bal = {};
+  lines.forEach(l => { bal[l.account_id] = (bal[l.account_id] || 0) + parseFloat(l.debit || 0) - parseFloat(l.credit || 0); });
+  const rows = accts.map(a => ({ name: a.name, num: a.account_number, card: a.subtype === 'credit_card', v: a.subtype === 'credit_card' ? -(bal[a.id] || 0) : (bal[a.id] || 0) }));
+  const cashTotal = rows.filter(r => !r.card).reduce((s, r) => s + r.v, 0);
+  const acctBody = rows.length
+    ? rows.map(r => `<div style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #f0f0eb;font-size:13px"><span style="min-width:0;overflow-wrap:anywhere;color:${BIZ_C.ink}">${esc(r.name)}${r.card ? ` <span style="font-size:11px;color:${BIZ_C.text}">(amount owed)</span>` : ''}</span><span style="font-variant-numeric:tabular-nums;font-weight:700;color:${r.v < 0 && !r.card ? '#d94f4f' : BIZ_C.ink}">${bizMoney(r.v)}</span></div>`).join('')
+    : bizEmpty('No bank or cash accounts set up yet.');
+  const acctCard = bizCard('Account balances', rows.length ? `Cash and bank total: <b style="color:${BIZ_C.ink}">${bizMoney(cashTotal)}</b>` : 'Cash, bank and credit cards', acctBody);
+
+  // 6. Expense pie (monthly / yearly)
+  const monthsWith = [...new Set(exp.map(e => String(e.expense_date).slice(0, 7)))].sort().reverse();
+  const yearsWith = [...new Set(exp.map(e => String(e.expense_date).slice(0, 4)))].sort().reverse();
+  const curKey = `${Y}-${String(curMonth + 1).padStart(2, '0')}`;
+  const pie = { mode: 'month', period: monthsWith.includes(curKey) ? curKey : (monthsWith[0] || curKey) };
+  const pieCard = bizCard('Expenses by category', '<span id="biz-pie-sub"></span>',
+    `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px">` +
+    `<div id="biz-pie-mode" style="display:inline-flex;border:1px solid #d5dce6;border-radius:8px;overflow:hidden">` +
+    `<button type="button" data-mode="month" style="border:0;padding:6px 14px;font-size:12px;font-weight:600;cursor:pointer">Monthly</button>` +
+    `<button type="button" data-mode="year" style="border:0;border-left:1px solid #d5dce6;padding:6px 14px;font-size:12px;font-weight:600;cursor:pointer">Yearly</button></div>` +
+    `<select id="biz-pie-period" aria-label="Period" style="padding:6px 10px;border:1px solid #d5dce6;border-radius:8px;font-size:12px;background:#fff;color:${BIZ_C.ink}"></select></div>` +
+    `<div id="biz-pie-body"></div>`);
+
+  host.innerHTML = `<style>.bz-sm{display:none}@media (max-width:760px){.bz-lg{display:none}.bz-sm{display:block}}</style><div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:${BIZ_C.text}">Business snapshot</span></div>` +
+    kpis + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px">` +
+    tracker + incCmp + expCmp + custCard + acctCard + pieCard + '</div>';
+
+  function drawPie() {
+    const modeBtns = host.querySelectorAll('#biz-pie-mode button');
+    modeBtns.forEach(b => { const on = b.dataset.mode === pie.mode; b.style.background = on ? BIZ_C.cur : '#fff'; b.style.color = on ? '#fff' : BIZ_C.ink; b.setAttribute('aria-pressed', on); });
+    const sel = host.querySelector('#biz-pie-period');
+    const opts = pie.mode === 'month' ? monthsWith : yearsWith;
+    if (!opts.includes(pie.period)) pie.period = opts[0] || pie.period;
+    const label = p => pie.mode === 'month' ? `${BIZ_MON[+p.slice(5, 7) - 1]} ${p.slice(0, 4)}` : p;
+    sel.innerHTML = opts.length ? opts.map(p => `<option value="${p}" ${p === pie.period ? 'selected' : ''}>${label(p)}</option>`).join('') : '<option>No data</option>';
+    sel.disabled = !opts.length;
+    const body = host.querySelector('#biz-pie-body'), sub = host.querySelector('#biz-pie-sub');
+    const picked = exp.filter(e => String(e.expense_date).slice(0, pie.mode === 'month' ? 7 : 4) === pie.period);
+    const totals = {};
+    picked.forEach(e => { const k = ((e.category || '').replace(/\s*expense$/i, '').trim()) || 'Uncategorized'; totals[k] = (totals[k] || 0) + parseFloat(e.amount || 0); });
+    let list = Object.entries(totals).map(([name, value]) => ({ name, value })).filter(x => x.value > 0).sort((a, b) => b.value - a.value);
+    if (list.length > 7) { const rest = list.slice(7).reduce((s, x) => s + x.value, 0); list = list.slice(0, 7).concat([{ name: 'Other', value: rest }]); }
+    list.forEach((x, i) => { x.color = BIZ_PIE[i % BIZ_PIE.length]; });
+    const total = list.reduce((s, x) => s + x.value, 0);
+    sub.textContent = list.length ? `${label(pie.period)} · total ${bizMoney(total)}` : '';
+    body.innerHTML = list.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:center"><div style="flex:0 1 190px;min-width:150px">${bizDonut(list, pie.mode === 'month' ? 'This month' : 'This year')}</div>` +
+        `<div style="flex:1 1 170px;min-width:0">${list.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12.5px"><span style="width:10px;height:10px;border-radius:3px;background:${x.color};flex-shrink:0"></span><span style="flex:1;min-width:0;overflow-wrap:anywhere;color:${BIZ_C.ink}">${esc(x.name)}</span><span style="font-variant-numeric:tabular-nums;color:${BIZ_C.text}">${bizMoney(x.value)} · ${(100 * x.value / total).toFixed(0)}%</span></div>`).join('')}</div></div>`
+      : bizEmpty('No expenses recorded for this period.');
+  }
+  host.querySelectorAll('#biz-pie-mode button').forEach(b => b.addEventListener('click', () => {
+    pie.mode = b.dataset.mode;
+    pie.period = pie.mode === 'month' ? (monthsWith.includes(curKey) ? curKey : (monthsWith[0] || curKey)) : (yearsWith.includes(String(Y)) ? String(Y) : (yearsWith[0] || String(Y)));
+    drawPie();
+  }));
+  host.querySelector('#biz-pie-period').addEventListener('change', e => { pie.period = e.target.value; drawPie(); });
+  drawPie();
+}
+
+
+// ── Business client menu: sections that are planned but not built yet ──
+const BIZ_SOON = {
+  bizbank: { icon: '🏦', title: 'Bank and Credit Cards', text: 'Connect or import your bank and credit card activity, see balances, and match each line to an expense or deposit.', next: [] },
+  biztransactions: { icon: '🔁', title: 'Transactions', text: 'One list of all your money in and out: bank, credit card, invoices and bills, with search and filters.', next: [['Open income entries', 'income'], ['Open expenses', 'expenses']] },
+  bizitems: { icon: '📦', title: 'Items and Inventory', text: 'Your products and services with prices, quantities on hand, and low-stock alerts, ready to add to invoices.', next: [] },
+  bizvendors: { icon: '🏪', title: 'Vendors', text: 'The suppliers you buy from, with contact details, bills and balances owed.', next: [] },
+  bizemployees: { icon: '🧑‍💼', title: 'Employees', text: 'Basic employee information for your business: name, role, pay type and hire date.', next: [] },
+  biztaxes: { icon: '🧮', title: 'Taxes', text: 'Sales tax and related taxes by location: rates, tax collected, and what is due each period.', next: [] }
+};
+function renderBizComingSoon(container, key) {
+  const d = BIZ_SOON[key];
+  container.innerHTML = pageShell(d.title, '', '', `
+    <div style="max-width:560px;margin:40px auto;background:#fff;border:1px solid #e2e8ef;border-radius:12px;padding:32px 28px;text-align:center">
+      <div style="font-size:34px;margin-bottom:8px">${d.icon}</div>
+      <div style="display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8a6a1f;background:#fbf1d9;border-radius:10px;padding:2px 10px;margin-bottom:12px">Coming soon</div>
+      <p style="font-size:14px;line-height:1.55;color:#1a2535;margin:0 0 6px">${esc(d.text)}</p>
+      <p style="font-size:12.5px;color:#6b7a8f;margin:0">We are building this section. Your accountant at Manrique &amp; Associates can help in the meantime.</p>
+      ${d.next.length ? `<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px">${d.next.map(n => `<button class="btn btn-secondary" onclick="navigateTo('${n[1]}')">${esc(n[0])}</button>`).join('')}</div>` : ''}
+    </div>`);
+}
+
 async function renderClientPortalDashboard(container) {
   const c = STATE.clientRow;
   if (!c) {
@@ -2540,6 +2843,9 @@ async function renderClientPortalDashboard(container) {
             accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp">
         </label>
       </div>
+
+      <!-- SECTION: Business snapshot (charts) -->
+      <div id="biz-charts" style="margin-bottom:24px"></div>
 
       <!-- SECTION: Needs attention -->
       <div style="margin-bottom:24px">
@@ -2690,6 +2996,8 @@ async function renderClientPortalDashboard(container) {
     }).eq('id', taskId);
     await loadTasks();
   };
+
+  renderBizCharts(c);
 
   // ── Needs attention state ──
   let _needsAttentionItems = [];
