@@ -398,6 +398,13 @@ tr:hover td { background: rgba(46,158,107,.04); }
   padding-bottom: 12px;
   border-bottom: 2px solid #0f1f3d;
 }
+/* phone-friendly invoice lines and item form */
+#items-modal .input{min-width:0;width:100%;box-sizing:border-box}
+.ci-item-row .input,.inv-item-row .input{min-width:0;width:100%;box-sizing:border-box}
+@media (max-width:520px){
+  .ci-item-row{grid-template-columns:minmax(0,1fr) 52px 74px 74px 22px !important}
+  .inv-item-row{grid-template-columns:minmax(0,1fr) 52px 80px 22px !important}
+}
 </style>
 </head>
 <body>
@@ -543,6 +550,9 @@ tr:hover td { background: rgba(46,158,107,.04); }
         </button>
         <button class="nav-item" data-screen="bizvendors" id="nav-vendors-btn">
           <span class="icon">🏪</span> Vendors
+        </button>
+        <button class="nav-item" data-screen="bizitems" id="nav-items-btn">
+          <span class="icon">📦</span> Items and Inventory
         </button>
         <button class="nav-item" data-screen="income" id="nav-income-btn">
           <span class="icon">💰</span> Income
@@ -1183,7 +1193,7 @@ function showApp() {
   document.getElementById('nav-accounts-btn').hidden = !STATE.isStaff;
   document.getElementById('nav-invoices-btn').hidden = STATE.isStaff;
   // Staff reach Customers/Vendors for the selected client (hidden until a client is picked)
-  if (!STATE.isStaff) { document.getElementById('nav-contacts-btn').hidden = false; document.getElementById('nav-vendors-btn').hidden = false; }
+  if (!STATE.isStaff) { ['nav-contacts-btn','nav-vendors-btn','nav-items-btn'].forEach(id => { document.getElementById(id).hidden = false; }); }
   document.getElementById('nav-income-btn').hidden = false; // visible to both staff and clients
   // nav-accounts-btn is always visible (chart of accounts — shared screen)
 
@@ -1241,6 +1251,8 @@ function showApp() {
     if (contactsBtn) contactsBtn.hidden = !isBusiness;
     const vendorsBtn = document.getElementById('nav-vendors-btn');
     if (vendorsBtn) vendorsBtn.hidden = !isBusiness;
+    const itemsBtn = document.getElementById('nav-items-btn');
+    if (itemsBtn) itemsBtn.hidden = !isBusiness;
     const incomeBtn = document.getElementById('nav-income-btn');
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
     const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
@@ -1295,7 +1307,7 @@ function showApp() {
 
     // Partners / extra logins only see documents shared with them
     if (STATE.isMember) {
-      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
+      ['nav-expenses-btn','nav-invoices-btn','nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-income-btn','nav-journal-btn','nav-payroll-btn','nav-messages-btn','nav-cp-home-btn','nav-cp-integrations-btn','nav-dashboard-btn']
         .forEach(id => { const b = document.getElementById(id); if (b) b.hidden = true; });
       if (!isBusiness && cpTaxBtn) cpTaxBtn.hidden = false;
     }
@@ -1469,7 +1481,10 @@ function renderScreen(screen) {
     case 'bizvendors':
       renderContacts(container, 'vendor');
       break;
-    case 'bizbank': case 'biztransactions': case 'bizitems': case 'bizemployees': case 'biztaxes':
+    case 'bizitems':
+      renderItems(container);
+      break;
+    case 'bizbank': case 'biztransactions': case 'bizemployees': case 'biztaxes':
       renderBizComingSoon(container, screen);
       break;
     default:
@@ -2788,7 +2803,6 @@ async function renderBizCharts(c) {
 const BIZ_SOON = {
   bizbank: { icon: '🏦', title: 'Bank and Credit Cards', text: 'Connect or import your bank and credit card activity, see balances, and match each line to an expense or deposit.', next: [] },
   biztransactions: { icon: '🔁', title: 'Transactions', text: 'One list of all your money in and out: bank, credit card, invoices and bills, with search and filters.', next: [['Open income entries', 'income'], ['Open expenses', 'expenses']] },
-  bizitems: { icon: '📦', title: 'Items and Inventory', text: 'Your products and services with prices, quantities on hand, and low-stock alerts, ready to add to invoices.', next: [] },
   bizemployees: { icon: '🧑‍💼', title: 'Employees', text: 'Basic employee information for your business: name, role, pay type and hire date.', next: [] },
   biztaxes: { icon: '🧮', title: 'Taxes', text: 'Sales tax and related taxes by location: rates, tax collected, and what is due each period.', next: [] }
 };
@@ -3006,7 +3020,7 @@ async function renderClientPortalDashboard(container) {
   };
 
   renderBizCharts(c);
-  bizLoadPeople(c.id);
+  bizLoadPeople(c.id); bizLoadItems(c.id);
 
   // ── Needs attention state ──
   let _needsAttentionItems = [];
@@ -3280,6 +3294,7 @@ async function renderClientPortalDashboard(container) {
           <div id="inv-line-items">
             ${items.map((it, i) => `
               <div class="inv-item-row" style="display:grid;grid-template-columns:1fr 60px 90px 28px;gap:6px;margin-bottom:6px">
+                ${bizItemSelectHtml('inv', it.item_id)}
                 <input class="input inv-desc" placeholder="Description" value="${esc(it.description || '')}">
                 <input class="input inv-qty" type="number" min="1" placeholder="Qty" value="${it.qty || 1}" style="text-align:center">
                 <input class="input inv-rate" type="number" min="0" step="0.01" placeholder="Rate $" value="${it.rate || ''}">
@@ -3322,7 +3337,7 @@ async function renderClientPortalDashboard(container) {
     const row = document.createElement('div');
     row.className = 'inv-item-row';
     row.style.cssText = 'display:grid;grid-template-columns:1fr 60px 90px 28px;gap:6px;margin-bottom:6px';
-    row.innerHTML = `
+    row.innerHTML = `${bizItemSelectHtml('inv', '')}
       <input class="input inv-desc" placeholder="Description" value="">
       <input class="input inv-qty" type="number" min="1" placeholder="Qty" value="1" style="text-align:center">
       <input class="input inv-rate" type="number" min="0" step="0.01" placeholder="Rate $" value="">
@@ -3381,7 +3396,8 @@ async function renderClientPortalDashboard(container) {
       const desc = row.querySelector('.inv-desc')?.value.trim();
       const qty = parseFloat(row.querySelector('.inv-qty')?.value) || 0;
       const rate = parseFloat(row.querySelector('.inv-rate')?.value) || 0;
-      if (desc || rate) lineItems.push({ description: desc, qty, rate, amount: qty * rate });
+      const itemId = row.querySelector('.inv-item')?.value;
+      if (desc || rate) lineItems.push(Object.assign({ description: desc, qty, rate, amount: qty * rate }, itemId ? { item_id: itemId } : {}));
     });
     const taxRate = parseFloat(document.getElementById('inv-tax-rate')?.value) || 0;
     const subtotal = lineItems.reduce((s, it) => s + it.amount, 0);
@@ -4987,7 +5003,7 @@ function updateClientDropdown() {
   if (STATE.isStaff) {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
-    ['nav-contacts-btn','nav-vendors-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
   }
 
   const want = STATE.selectedClientId || '';
@@ -5087,7 +5103,7 @@ async function renderAccounts(container) {
 async function renderExpenses(container) {
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
-  bizLoadPeople(clientId);
+  bizLoadPeople(clientId); bizLoadItems(clientId);
 
   const addBtn = STATE.isStaff
     ? `<button class="btn btn-secondary" onclick="openExpenseModal()">+ Add Expense</button>`
@@ -5882,6 +5898,254 @@ async function renderContacts(container, kind = 'customer') {
   await loadContacts();
 }
 
+// ════════════════════════════════════════════════════════════
+//  ITEMS AND INVENTORY (client_items + stock_movements)
+//  Stock on hand = sum of movements. Invoices marked Sent/Paid add 'sale' movements automatically (database trigger).
+// ════════════════════════════════════════════════════════════
+window._bizItems = [];
+async function bizLoadItems(clientId) {
+  if (!clientId) return;
+  const { data } = await sb.from('client_items').select('id,name,sku,kind,price,cost,track_stock,unit,description,active').eq('client_id', clientId).eq('active', true).order('name');
+  const rows = data || [];
+  const stock = {};
+  if (rows.some(r => r.track_stock)) {
+    try {
+      const mv = await bizFetchAll(() => sb.from('stock_movements').select('id,item_id,qty_change').eq('client_id', clientId).order('id'));
+      mv.forEach(m => { stock[m.item_id] = (stock[m.item_id] || 0) + parseFloat(m.qty_change || 0); });
+    } catch (e) { console.error('stock load failed', e); }
+  }
+  window._bizItems = rows.map(r => Object.assign({}, r, { on_hand: r.track_stock ? Math.round((stock[r.id] || 0) * 100) / 100 : null }));
+}
+// Dropdown shown above each invoice line (prefix 'ci' or 'inv')
+function bizItemSelectHtml(prefix, selectedId) {
+  const list = window._bizItems || [];
+  if (!list.length && !selectedId) return '';
+  const opts = list.map(i => `<option value="${esc(i.id)}" ${i.id === selectedId ? 'selected' : ''}>${esc(i.name)} — ${bizMoney(parseFloat(i.price || 0))}${i.track_stock ? ` (${i.on_hand} in stock)` : ''}</option>`).join('');
+  const missing = selectedId && !list.some(i => i.id === selectedId) ? `<option value="${esc(selectedId)}" selected>(item no longer active)</option>` : '';
+  return `<select class="input ${prefix}-item" onchange="bizItemPicked(this,'${prefix}')" aria-label="Item" style="grid-column:1/-1;font-size:12px"><option value="">— Custom line (type below) —</option>${opts}${missing}</select>`;
+}
+window.bizItemPicked = function (sel, prefix) {
+  const row = sel.closest(prefix === 'ci' ? '.ci-item-row' : '.inv-item-row');
+  const it = (window._bizItems || []).find(i => i.id === sel.value);
+  if (!row || !it) return;
+  const d = row.querySelector('.' + prefix + '-desc'), r = row.querySelector('.' + prefix + '-rate');
+  if (d) d.value = it.name + (it.description ? ' — ' + it.description : '');
+  if (r) r.value = parseFloat(it.price || 0).toFixed(2);
+  if (prefix === 'ci') recalcCIInvoice(); else if (typeof recalcInvoice === 'function') recalcInvoice();
+};
+
+async function renderItems(container) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  if (!clientId) {
+    container.innerHTML = pageShell('Items and Inventory', '', '', `<div class="empty"><div class="empty-icon">📦</div>No client selected.</div>`);
+    return;
+  }
+  container.innerHTML = pageShell('Items and Inventory', STATE.isStaff ? selectedClientName() : 'Your products and services. Pick them on an invoice and your stock updates on its own.', '', `
+    <div id="items-summary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:wrap;gap:12px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0">
+        <input id="items-search" class="input" placeholder="🔍 Search name or SKU…" style="max-width:260px;min-width:0" oninput="itemsRefresh()">
+        <select id="items-filter" class="input" style="max-width:170px;min-width:0" onchange="itemsRefresh()">
+          <option value="all">All items</option><option value="product">Products</option><option value="service">Services</option><option value="low">Low stock</option><option value="inactive">Inactive</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" onclick="itemOpenForm()">+ Add Item</button>
+    </div>
+    <div id="items-list"><span class="spinner"></span></div>
+    <div id="items-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;align-items:center;justify-content:center;padding:16px">
+      <div style="background:var(--surface);border-radius:12px;width:100%;max-width:520px;max-height:90vh;overflow-y:auto" id="items-modal-box"></div>
+    </div>`);
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  let all = [], stock = {}, moves = [];
+  const money = n => bizMoney(parseFloat(n || 0));
+  const qtyFmt = n => (Math.round(n * 100) / 100).toString();
+
+  async function load() {
+    const { data, error } = await sb.from('client_items').select('*').eq('client_id', clientId).order('name');
+    const el = document.getElementById('items-list');
+    if (error) { if (el) el.innerHTML = `<div class="alert alert-red">${esc(error.message)}</div>`; return; }
+    all = data || [];
+    try { moves = await bizFetchAll(() => sb.from('stock_movements').select('*').eq('client_id', clientId).order('id')); } catch (e) { moves = []; console.error(e); }
+    stock = {};
+    moves.forEach(m => { stock[m.item_id] = (stock[m.item_id] || 0) + parseFloat(m.qty_change || 0); });
+    window._itemsAll = all; window._itemsStock = stock;
+    refresh();
+  }
+  const onHand = it => Math.round((stock[it.id] || 0) * 100) / 100;
+  const isLow = it => it.track_stock && it.active && onHand(it) <= parseFloat(it.reorder_point || 0);
+
+  function refresh() {
+    const q = (document.getElementById('items-search')?.value || '').toLowerCase().trim();
+    const f = document.getElementById('items-filter')?.value || 'all';
+    const act = all.filter(i => i.active);
+    const tracked = act.filter(i => i.track_stock);
+    const value = tracked.reduce((t, i) => t + Math.max(onHand(i), 0) * parseFloat(i.cost || 0), 0);
+    const low = tracked.filter(isLow).length;
+    const tile = (label, val, warn) => `<div style="flex:1 1 140px;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 14px"><div style="font-size:11px;color:var(--muted)">${label}</div><div style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;${warn ? 'color:#b03a3a' : ''}">${val}</div></div>`;
+    const sumEl = document.getElementById('items-summary');
+    if (sumEl) sumEl.innerHTML = all.length ? tile('Active items', act.length) + tile('Stock value (at cost)', money(value)) + tile('Low or out of stock', low, low > 0) : '';
+    let rows = all.filter(i => {
+      if (f === 'product' && i.kind !== 'product') return false;
+      if (f === 'service' && i.kind !== 'service') return false;
+      if (f === 'low' && !isLow(i)) return false;
+      if (f === 'inactive' ? i.active : !i.active) return false;
+      if (q && !((i.name || '').toLowerCase().includes(q) || (i.sku || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const el = document.getElementById('items-list');
+    if (!el) return;
+    if (!rows.length) { el.innerHTML = `<div class="empty"><div class="empty-icon">📦</div>${esc(all.length ? 'Nothing matches.' : 'No items yet. Add your first product or service above.')}</div>`; return; }
+    el.innerHTML = rows.map(i => {
+      const oh = onHand(i), low = isLow(i);
+      const margin = parseFloat(i.price) > 0 ? Math.round((parseFloat(i.price) - parseFloat(i.cost || 0)) / parseFloat(i.price) * 100) : null;
+      const stockBox = i.track_stock
+        ? `<div style="text-align:right"><div style="font-size:11px;color:var(--muted)">In stock</div><div style="font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;color:${oh <= 0 ? '#b03a3a' : (low ? '#a8741a' : 'var(--text)')}">${qtyFmt(oh)}${i.unit ? ' <span style="font-size:11px;font-weight:400;color:var(--muted)">' + esc(i.unit) + '</span>' : ''}</div>${low ? `<div style="font-size:11px;color:#b03a3a;font-weight:600">${oh <= 0 ? 'Out of stock' : 'Low — reorder at ' + qtyFmt(parseFloat(i.reorder_point))}</div>` : ''}</div>`
+        : `<div style="text-align:right;font-size:11px;color:var(--muted)">${i.kind === 'service' ? 'Service' : 'Stock not tracked'}</div>`;
+      return `<div class="card" style="margin-bottom:12px;${i.active ? '' : 'opacity:.65'}">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="flex:1;min-width:200px">
+            <div style="font-weight:700;font-size:15px;overflow-wrap:anywhere">${esc(i.name)} <span style="font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:1px 5px;vertical-align:middle">${i.kind === 'service' ? 'Service' : 'Product'}</span>${i.active ? '' : ' <span style="font-size:11px;color:var(--muted)">(inactive)</span>'}</div>
+            ${i.sku ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">SKU ${esc(i.sku)}</div>` : ''}
+            ${i.description ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere">${esc(i.description)}</div>` : ''}
+            <div style="font-size:13px;margin-top:6px">Price <b>${money(i.price)}</b>${parseFloat(i.cost) > 0 ? ` · Cost ${money(i.cost)}${margin !== null ? ` · Margin ${margin}%` : ''}` : ''}${i.unit ? ` · per ${esc(i.unit)}` : ''}</div>
+          </div>
+          ${stockBox}
+          <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap">
+            ${i.track_stock ? `<button data-iid="${esc(i.id)}" class="it-adj" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--text)">Stock</button>` : ''}
+            <button data-iid="${esc(i.id)}" class="it-edit" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--text)">Edit</button>
+            <button data-iid="${esc(i.id)}" class="it-del" style="border:1px solid var(--red);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--red)">Delete</button>
+          </div>
+        </div></div>`;
+    }).join('');
+    el.querySelectorAll('.it-adj').forEach(b => b.addEventListener('click', () => itemOpenStock(b.dataset.iid)));
+    el.querySelectorAll('.it-edit').forEach(b => b.addEventListener('click', () => itemOpenForm(b.dataset.iid)));
+    el.querySelectorAll('.it-del').forEach(b => b.addEventListener('click', () => itemDelete(b.dataset.iid)));
+  }
+  window.itemsRefresh = refresh;
+
+  const modal = (html) => { document.getElementById('items-modal-box').innerHTML = html; document.getElementById('items-modal').style.display = 'flex'; };
+  window.itemCloseModal = () => { const m = document.getElementById('items-modal'); if (m) m.style.display = 'none'; };
+  const head = t => `<div style="display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface)"><div style="font-weight:700;font-size:16px">${t}</div><button onclick="itemCloseModal()" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button></div>`;
+  const lbl = t => `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">${t}</label>`;
+
+  window.itemOpenForm = function (id) {
+    const it = id ? all.find(x => x.id === id) : null;
+    modal(`${head(it ? 'Edit Item' : 'Add Item')}
+      <div style="padding:22px;display:flex;flex-direction:column;gap:14px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('Type')}<select id="it-kind" class="input" onchange="itemKindChange()"><option value="product" ${(it?.kind || 'product') === 'product' ? 'selected' : ''}>Product (something you sell)</option><option value="service" ${it?.kind === 'service' ? 'selected' : ''}>Service (labor, delivery…)</option></select></div>
+          <div style="min-width:0">${lbl('SKU / Code (optional)')}<input id="it-sku" class="input" value="${esc(it?.sku || '')}" placeholder="e.g. CAKE-12"></div>
+        </div>
+        <div>${lbl('Name *')}<input id="it-name" class="input" value="${esc(it?.name || '')}" placeholder="e.g. Chocolate cake (12 in)"></div>
+        <div>${lbl('Description (shown on invoices, optional)')}<input id="it-desc" class="input" value="${esc(it?.description || '')}"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('Selling price')}<input id="it-price" class="input" type="number" min="0" step="0.01" value="${it ? parseFloat(it.price) : ''}" placeholder="0.00" style="min-width:0"></div>
+          <div style="min-width:0">${lbl('Your cost')}<input id="it-cost" class="input" type="number" min="0" step="0.01" value="${it && parseFloat(it.cost) ? parseFloat(it.cost) : ''}" placeholder="0.00" style="min-width:0"></div>
+          <div style="min-width:0">${lbl('Unit')}<input id="it-unit" class="input" value="${esc(it?.unit || '')}" placeholder="each, lb, hour" style="min-width:0"></div>
+        </div>
+        <div id="it-stock-box" style="border:1px solid var(--border);border-radius:10px;padding:12px 14px">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="it-track" ${it?.track_stock ? 'checked' : ''} onchange="itemKindChange()"> Keep track of how many I have in stock</label>
+          <div id="it-track-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:12px">
+            ${it ? '' : `<div style="min-width:0">${lbl('Starting quantity')}<input id="it-open" class="input" type="number" min="0" step="0.01" placeholder="0" style="min-width:0"></div>`}
+            <div style="min-width:0">${lbl('Warn me when stock is at or below')}<input id="it-reorder" class="input" type="number" min="0" step="0.01" value="${it ? parseFloat(it.reorder_point) : ''}" placeholder="0" style="min-width:0"></div>
+          </div>
+        </div>
+        ${it ? `<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer"><input type="checkbox" id="it-active" ${it.active ? 'checked' : ''}> Active (shows in the invoice list)</label>` : ''}
+        <div id="it-err" style="color:var(--red);font-size:13px"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn btn-secondary" onclick="itemCloseModal()">Cancel</button><button class="btn btn-primary" id="it-save" onclick="itemSave('${esc(id || '')}')">Save Item</button></div>
+      </div>`);
+    itemKindChange();
+  };
+  window.itemKindChange = function () {
+    const svc = document.getElementById('it-kind')?.value === 'service';
+    const box = document.getElementById('it-stock-box'); if (box) box.style.display = svc ? 'none' : '';
+    const tr = document.getElementById('it-track'); const f = document.getElementById('it-track-fields');
+    if (f && tr) f.style.display = tr.checked ? 'grid' : 'none';
+  };
+  window.itemSave = async function (id) {
+    const err = document.getElementById('it-err'); err.textContent = '';
+    const name = document.getElementById('it-name').value.trim();
+    if (!name) { err.textContent = 'Please type a name for the item.'; return; }
+    if (all.some(x => x.id !== id && (x.name || '').trim().toLowerCase() === name.toLowerCase())) { err.textContent = `You already have an item named "${name}".`; return; }
+    const kind = document.getElementById('it-kind').value;
+    const track = kind === 'product' && document.getElementById('it-track').checked;
+    const num = (elId) => { const v = parseFloat(document.getElementById(elId)?.value); return isNaN(v) ? 0 : v; };
+    const price = num('it-price'), cost = num('it-cost'), reorder = num('it-reorder'), opening = num('it-open');
+    if (price < 0 || cost < 0 || reorder < 0 || opening < 0) { err.textContent = 'Numbers cannot be negative.'; return; }
+    const payload = { client_id: clientId, kind, name, sku: document.getElementById('it-sku').value.trim() || null, description: document.getElementById('it-desc').value.trim() || null,
+      unit: document.getElementById('it-unit').value.trim() || null, price, cost, track_stock: track, reorder_point: track ? reorder : 0 };
+    const btn = document.getElementById('it-save'); btn.disabled = true;
+    let res;
+    if (id) { payload.active = document.getElementById('it-active') ? document.getElementById('it-active').checked : true; res = await sb.from('client_items').update(payload).eq('id', id).select().single(); }
+    else res = await sb.from('client_items').insert(payload).select().single();
+    if (res.error) { btn.disabled = false; err.textContent = /duplicate|unique/i.test(res.error.message) ? `You already have an item named "${name}".` : res.error.message; return; }
+    if (!id && track && opening > 0) {
+      const mv = await sb.from('stock_movements').insert({ client_id: clientId, item_id: res.data.id, qty_change: opening, reason: 'opening', note: 'Starting quantity', moved_on: todayStr });
+      if (mv.error) { btn.disabled = false; err.textContent = 'Item saved, but the starting quantity failed: ' + mv.error.message; await load(); return; }
+    }
+    itemCloseModal(); await load();
+  };
+  window.itemDelete = async function (id) {
+    const it = all.find(x => x.id === id); if (!it) return;
+    const used = (await sb.from('client_invoices').select('id,line_items').eq('client_id', clientId)).data || [];
+    const n = used.filter(inv => Array.isArray(inv.line_items) && inv.line_items.some(l => l.item_id === id)).length;
+    const msg = n ? `"${it.name}" is on ${n} invoice${n === 1 ? '' : 's'}. Deleting it keeps those invoices but removes its stock history. Tip: mark it Inactive instead.\n\nDelete anyway?` : `Delete "${it.name}"? This also removes its stock history.`;
+    if (!confirm(msg)) return;
+    const { error } = await sb.from('client_items').delete().eq('id', id);
+    if (error) { alert(error.message); return; }
+    await load();
+  };
+
+  window.itemOpenStock = function (id) {
+    const it = all.find(x => x.id === id); if (!it) return;
+    const mine = moves.filter(m => m.item_id === id).sort((a, b) => (String(b.moved_on) + b.created_at).localeCompare(String(a.moved_on) + a.created_at));
+    const reasonLbl = { opening: 'Starting qty', purchase: 'Received', adjustment: 'Adjustment', return: 'Customer return', sale: 'Sold' };
+    modal(`${head(esc(it.name) + ' — stock')}
+      <div style="padding:22px;display:flex;flex-direction:column;gap:14px">
+        <div style="font-size:14px">On hand now: <b style="font-size:20px">${qtyFmt(onHand(it))}</b> ${esc(it.unit || '')}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
+          <div style="min-width:0">${lbl('What happened?')}<select id="st-type" class="input" onchange="itemStockType()">
+            <option value="purchase">Received more stock (+)</option><option value="return">Customer returned (+)</option><option value="out">Lost, damaged or used (−)</option><option value="count">I counted — set the total</option></select></div>
+          <div style="min-width:0">${lbl('<span id="st-qty-label">Quantity</span>')}<input id="st-qty" class="input" type="number" min="0" step="0.01" style="min-width:0"></div>
+        </div>
+        <div>${lbl('Note (optional)')}<input id="st-note" class="input" placeholder="e.g. Delivery from supplier"></div>
+        <div id="st-err" style="color:var(--red);font-size:13px"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn btn-primary" id="st-save" onclick="itemStockSave('${esc(id)}')">Save</button></div>
+        <div style="font-weight:600;font-size:13px;border-top:1px solid var(--border);padding-top:12px">History</div>
+        <div style="max-height:220px;overflow-y:auto">${mine.length ? mine.map(m => `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:12px;padding:6px 0;border-bottom:1px solid var(--border)">
+            <div style="min-width:0;overflow-wrap:anywhere"><b>${esc(reasonLbl[m.reason] || m.reason)}</b> · ${esc(String(m.moved_on))}${m.note ? '<br><span style="color:var(--muted)">' + esc(m.note) + '</span>' : ''}</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-shrink:0"><b style="font-variant-numeric:tabular-nums;color:${parseFloat(m.qty_change) < 0 ? '#b03a3a' : '#2f7d4f'}">${parseFloat(m.qty_change) > 0 ? '+' : ''}${qtyFmt(parseFloat(m.qty_change))}</b>${m.reason !== 'sale' ? `<button onclick="itemStockUndo('${esc(m.id)}','${esc(id)}')" title="Remove this entry" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:14px">✕</button>` : ''}</div></div>`).join('') : '<div style="font-size:12px;color:var(--muted)">No stock activity yet.</div>'}</div>
+      </div>`);
+    itemStockType();
+  };
+  window.itemStockType = function () {
+    const t = document.getElementById('st-type')?.value; const l = document.getElementById('st-qty-label');
+    if (l) l.textContent = t === 'count' ? 'Total you counted' : 'Quantity';
+  };
+  window.itemStockSave = async function (id) {
+    const it = all.find(x => x.id === id); const err = document.getElementById('st-err'); err.textContent = '';
+    const t = document.getElementById('st-type').value; const q = parseFloat(document.getElementById('st-qty').value);
+    if (isNaN(q) || q < 0 || (t !== 'count' && q === 0)) { err.textContent = 'Please type a quantity.'; return; }
+    let change, reason, note = document.getElementById('st-note').value.trim() || null;
+    if (t === 'purchase' || t === 'return') { change = q; reason = t; }
+    else if (t === 'out') { change = -q; reason = 'adjustment'; note = note || 'Lost, damaged or used'; }
+    else { change = Math.round((q - onHand(it)) * 100) / 100; reason = 'adjustment'; note = (note ? note + ' · ' : '') + `Counted ${qtyFmt(q)}`; if (change === 0) { err.textContent = 'That matches the current stock — nothing to change.'; return; } }
+    document.getElementById('st-save').disabled = true;
+    const { error } = await sb.from('stock_movements').insert({ client_id: clientId, item_id: id, qty_change: change, reason, note, moved_on: todayStr });
+    if (error) { document.getElementById('st-save').disabled = false; err.textContent = error.message; return; }
+    await load(); itemOpenStock(id);
+  };
+  window.itemStockUndo = async function (mid, id) {
+    if (!confirm('Remove this stock entry?')) return;
+    const { error } = await sb.from('stock_movements').delete().eq('id', mid);
+    if (error) { alert(error.message); return; }
+    await load(); itemOpenStock(id);
+  };
+
+  await load();
+}
+
 // ── Pick a customer (invoices) or vendor (expenses) from the list, or add a new one on the spot ──
 window._bizCustomers = []; window._bizVendors = [];
 async function bizLoadPeople(clientId) {
@@ -5949,7 +6213,7 @@ async function bizResolvePerson(prefix, kind, clientId, email) {
 // ════════════════════════════════════════════════════════════
 async function renderClientInvoices(container) {
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
-  bizLoadPeople(clientId);
+  bizLoadPeople(clientId); bizLoadItems(clientId);
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
 
   const addBtn = `<button class="btn btn-secondary" onclick="openClientNewInvoiceModal()">+ New Invoice</button>`;
@@ -6148,6 +6412,7 @@ function clientInvoiceFormHtml(inv, autoNum) {
     <div id="ci-items">
       ${items.map((it,i) => `
         <div class="ci-item-row" style="display:grid;grid-template-columns:1fr 60px 90px 90px 28px;gap:6px;margin-bottom:6px;align-items:center">
+          ${bizItemSelectHtml('ci', it.item_id)}
           <input class="input ci-desc" placeholder="Description" value="${esc(it.description||'')}" style="font-size:12px">
           <input class="input ci-qty"  type="number" min="0" step="0.01" placeholder="Qty"  value="${it.qty||1}" oninput="recalcCIInvoice()" style="font-size:12px;text-align:center">
           <input class="input ci-rate" type="number" min="0" step="0.01" placeholder="Rate" value="${it.rate||''}" oninput="recalcCIInvoice()" style="font-size:12px;text-align:right">
@@ -6189,7 +6454,7 @@ window.addCIItem = function() {
   const row = document.createElement('div');
   row.className = 'ci-item-row';
   row.style.cssText = 'display:grid;grid-template-columns:1fr 60px 90px 90px 28px;gap:6px;margin-bottom:6px;align-items:center';
-  row.innerHTML = `<input class="input ci-desc" placeholder="Description" style="font-size:12px">
+  row.innerHTML = `${bizItemSelectHtml('ci', '')}<input class="input ci-desc" placeholder="Description" style="font-size:12px">
     <input class="input ci-qty"  type="number" min="0" step="0.01" value="1" oninput="recalcCIInvoice()" style="font-size:12px;text-align:center">
     <input class="input ci-rate" type="number" min="0" step="0.01" placeholder="Rate" oninput="recalcCIInvoice()" style="font-size:12px;text-align:right">
     <input class="input ci-amt"  type="number" readonly style="font-size:12px;text-align:right;background:var(--bg);color:var(--muted)">
@@ -6223,6 +6488,7 @@ window.saveCIInvoice = async function(existingId) {
   const customer = who.name;
   const items = Array.from(document.querySelectorAll('.ci-item-row')).map(row => ({
     description: row.querySelector('.ci-desc')?.value.trim() || '',
+    ...(row.querySelector('.ci-item')?.value ? { item_id: row.querySelector('.ci-item').value } : {}),
     qty:  parseFloat(row.querySelector('.ci-qty')?.value)  || 0,
     rate: parseFloat(row.querySelector('.ci-rate')?.value) || 0,
     amount: parseFloat(row.querySelector('.ci-amt')?.value) || 0
