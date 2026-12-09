@@ -6427,7 +6427,7 @@ async function renderTaxes(container) {
 async function renderEmployees(container) {
   const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   if (!clientId) { container.innerHTML = pageShell('Employees', '', '', `<div class="empty"><div class="empty-icon">🧑‍💼</div>No client selected.</div>`); return; }
-  container.innerHTML = pageShell('Employees', STATE.isStaff ? selectedClientName() : 'The people who work for your business. Your accountant uses this list for payroll.', '', `
+  container.innerHTML = pageShell('Employees', STATE.isStaff ? selectedClientName() : 'The people who work for your business. Your accountant uses this list for payroll and sets their pay.', '', `
     <div id="em-summary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px"></div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:wrap;gap:12px">
       <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0">
@@ -6482,7 +6482,7 @@ async function renderEmployees(container) {
               ${e.hire_date ? `<div>📅 Hired ${esc(e.hire_date)}${isCurrent(e) ? ` (${esc(tenure(e.hire_date))})` : ''}</div>` : ''}
             </div>
           </div>
-          <div style="text-align:right"><div style="font-size:11px;color:var(--muted)">${e.pay_type === 'hourly' ? 'Hourly' : 'Salary'} · ${esc(FREQ[e.pay_frequency] || e.pay_frequency)}</div><div style="font-weight:700;font-variant-numeric:tabular-nums">${pay}</div></div>
+          <div style="text-align:right"><div style="font-size:11px;color:var(--muted)">${parseFloat(e.pay_rate) > 0 ? (e.pay_type === 'hourly' ? 'Hourly' : 'Salary') + ' · ' + esc(FREQ[e.pay_frequency] || e.pay_frequency) : 'Pay'}</div><div style="font-weight:700;font-variant-numeric:tabular-nums">${STATE.isStaff || parseFloat(e.pay_rate) > 0 ? pay : 'Set by your accountant'}</div></div>
           <div style="display:flex;gap:6px;flex-shrink:0">
             <button class="em-edit" data-eid="${esc(e.id)}" style="border:1px solid var(--border);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--text)">Edit</button>
             <button class="em-del" data-eid="${esc(e.id)}" style="border:1px solid var(--red);background:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;color:var(--red)">Delete</button>
@@ -6512,10 +6512,13 @@ async function renderEmployees(container) {
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">
           <div style="min-width:0">${lbl('Employment type')}<select id="em-type" class="input" style="${inp}">${opt(TYPE, e?.employment_type, 'FT')}</select></div>
           <div style="min-width:0">${lbl('Status')}<select id="em-status" class="input" style="${inp}">${opt({ active: 'Current', inactive: 'Inactive (on leave)', terminated: 'Left the company' }, e?.status, 'active')}</select></div>
+${STATE.isStaff ? `
           <div style="min-width:0">${lbl('Paid')}<select id="em-paytype" class="input" onchange="emPayType()" style="${inp}">${opt({ hourly: 'By the hour', salary: 'Salary' }, e?.pay_type, 'hourly')}</select></div>
           <div style="min-width:0">${lbl('<span id="em-rate-label">Pay</span>')}<input id="em-rate" class="input" type="number" min="0" step="0.01" value="${e && parseFloat(e.pay_rate) ? parseFloat(e.pay_rate) : ''}" style="${inp}"></div>
           <div style="min-width:0">${lbl('How often paid')}<select id="em-freq" class="input" style="${inp}">${opt(FREQ, e?.pay_frequency, 'bi-weekly')}</select></div>
+` : ''}
         </div>
+        ${STATE.isStaff ? '' : `<div style="font-size:12px;color:var(--muted);background:var(--bg);border-radius:8px;padding:8px 10px">💵 Your accountant sets pay details for payroll.</div>`}
         <div style="font-size:12px;color:var(--muted);background:var(--bg);border-radius:8px;padding:8px 10px">🔒 Please do not type Social Security numbers or bank details here. Your accountant collects tax forms (W-4) separately and safely.</div>
         <div id="em-err" style="color:var(--red);font-size:13px"></div>
         <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn btn-secondary" onclick="emClose()">Cancel</button><button class="btn btn-primary" id="em-save" onclick="emSave('${esc(id || '')}')">Save Employee</button></div>
@@ -6526,11 +6529,12 @@ async function renderEmployees(container) {
     const err = document.getElementById('em-err'); err.textContent = '';
     const name = document.getElementById('em-name').value.trim();
     if (!name) { err.textContent = 'Please type the employee\'s name.'; return; }
-    const rate = parseFloat(document.getElementById('em-rate').value); const r = isNaN(rate) ? 0 : rate;
+    const rate = parseFloat(document.getElementById('em-rate')?.value); const r = isNaN(rate) ? 0 : rate;
     if (r < 0) { err.textContent = 'Pay cannot be negative.'; return; }
     const payload = { client_id: clientId, full_name: name, job_title: document.getElementById('em-title').value.trim() || null, department: document.getElementById('em-dept').value.trim() || null,
       email: document.getElementById('em-email').value.trim() || null, hire_date: document.getElementById('em-hire').value || null, employment_type: document.getElementById('em-type').value,
-      status: document.getElementById('em-status').value, pay_type: document.getElementById('em-paytype').value, pay_rate: r, pay_frequency: document.getElementById('em-freq').value };
+      status: document.getElementById('em-status').value };
+    if (STATE.isStaff) Object.assign(payload, { pay_type: document.getElementById('em-paytype').value, pay_rate: r, pay_frequency: document.getElementById('em-freq').value });
     document.getElementById('em-save').disabled = true;
     const res = id ? await sb.from('employees').update(payload).eq('id', id) : await sb.from('employees').insert(payload);
     if (res.error) { document.getElementById('em-save').disabled = false; err.textContent = res.error.message; return; }
