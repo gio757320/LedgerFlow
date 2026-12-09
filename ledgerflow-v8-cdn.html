@@ -524,6 +524,10 @@ tr:hover td { background: rgba(46,158,107,.04); }
         <button class="nav-item" data-screen="income" id="nav-income-btn">
           <span class="icon">💰</span> Income
         </button>
+        <!-- Business client portal: tax returns and documents from the firm (hidden for staff and individuals) -->
+        <button class="nav-item" data-screen="tax" id="nav-biz-tax-btn" hidden>
+          <span class="icon">🏛</span> Tax Returns
+        </button>
         <!-- Individual client portal nav (hidden for staff and business clients) -->
         <!-- Desired order for individual: Home, Income Tax, Messages, Integrations -->
         <button class="nav-item" data-screen="cp-home" id="nav-cp-home-btn" hidden>
@@ -1212,6 +1216,8 @@ function showApp() {
     if (contactsBtn) contactsBtn.hidden = !isBusiness;
     const incomeBtn = document.getElementById('nav-income-btn');
     if (incomeBtn) incomeBtn.hidden = !isBusiness;
+    const bizTaxBtn = document.getElementById('nav-biz-tax-btn');
+    if (bizTaxBtn) bizTaxBtn.hidden = !(isBusiness && hasTax);
 
     // Journal Entries — only for bookkeeping or payroll clients
     const journalBtn = document.getElementById('nav-journal-btn');
