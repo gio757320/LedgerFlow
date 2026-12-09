@@ -6601,7 +6601,7 @@ const BIZ_INCOME_MODAL_HTML = `<div id="income-modal" hidden style="position:fix
 //  BANK AND CREDIT CARDS: import the bank's CSV statement, then match each line to the books
 //  Amount sign: money into the account is positive, money out is negative (credit card: purchases negative).
 // ════════════════════════════════════════════════════════════
-window._bk = { clientId: null, accts: [], lines: [], imports: [], pools: null, acct: null, tab: 'review' };
+window._bk = { clientId: null, accts: [], lines: [], imports: [], recons: [], pools: null, acct: null, tab: 'review' };
 const BK_DAYS = 86400000;
 function bkDays(a, b) { return Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / BK_DAYS); }
 function bkIsStatementAcct(a) {
@@ -6611,19 +6611,20 @@ function bkIsStatementAcct(a) {
 }
 async function bkLoad() {
   const clientId = window._bk.clientId;
-  const [accts, lines, imports] = await Promise.all([
+  const [accts, lines, imports, recons] = await Promise.all([
     sb.from('accounts').select('id,account_number,name,type,subtype,is_active').eq('client_id', clientId).eq('is_active', true).in('type', ['Asset', 'Liability']).order('account_number').then(r => r.data || []),
-    bizFetchAll(() => sb.from('bank_transactions').select('id,account_id,import_id,txn_date,description,amount,balance,status,match_kind,match_id,note').eq('client_id', clientId).order('id')),
-    bizFetchAll(() => sb.from('bank_imports').select('id,account_id,filename,row_count,created_at').eq('client_id', clientId).order('id'))
+    bizFetchAll(() => sb.from('bank_transactions').select('id,account_id,import_id,txn_date,description,amount,balance,status,match_kind,match_id,note,reconciliation_id').eq('client_id', clientId).order('id')),
+    bizFetchAll(() => sb.from('bank_imports').select('id,account_id,filename,row_count,created_at').eq('client_id', clientId).order('id')),
+    sb.from('bank_reconciliations').select('id,account_id,period_end,beginning_balance,ending_balance,line_count,note,signed_by_email,signed_at').eq('client_id', clientId).order('period_end').then(r => r.data || [])
   ]);
   const used = new Set(lines.map(l => l.account_id));
   window._bk.accts = accts.filter(a => bkIsStatementAcct(a) || used.has(a.id));
-  window._bk.lines = lines; window._bk.imports = imports;
+  window._bk.lines = lines; window._bk.imports = imports; window._bk.recons = recons;
 }
 async function renderBank(container) {
   const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   if (!clientId) { container.innerHTML = pageShell('Bank and Credit Cards', '', '', `<div class="empty"><div class="empty-icon">🏦</div>No client selected.</div>`); return; }
-  if (window._bk.clientId !== clientId) window._bk = { clientId, accts: [], lines: [], imports: [], pools: null, acct: null, tab: 'review' };
+  if (window._bk.clientId !== clientId) window._bk = { clientId, accts: [], lines: [], imports: [], recons: [], pools: null, acct: null, tab: 'review' };
   window._incomeClientId = clientId;
   container.innerHTML = pageShell('Bank and Credit Cards', STATE.isStaff ? selectedClientName() : 'Bring in your bank statements and match each line to your records.', `<button class="btn btn-secondary" onclick="bkAddAccount()">+ Add account</button>`, `<div id="bk-body"><div class="loading-block"><span class="spinner"></span> Loading…</div></div>` + BIZ_INCOME_MODAL_HTML);
   try {
@@ -6706,7 +6707,9 @@ function bkRenderAccount() {
   const rowHtml = l => {
     const amt = parseFloat(l.amount), cands = l.status === 'unmatched' ? bkCandidates(l) : [];
     let mid = '', act = '';
-    if (l.status === 'unmatched') {
+    if (l.reconciliation_id) {
+      mid = `<div style="font-size:12px">${l.status === 'matched' ? '✓ ' + esc(bkMatchedLabel(l)) : esc(l.note || 'Ignored')}</div>`; act = `<span class="bk-locked" style="font-size:12px;color:var(--muted)">🔒 Reconciled</span>`;
+    } else if (l.status === 'unmatched') {
       if (cands.length === 1) { mid = `<div style="font-size:12px"><span style="color:var(--muted)">Looks like:</span> ${esc(cands[0].label)}<div style="font-size:11px;color:var(--muted)">${esc(cands[0].date)}</div></div>`; act = `<button class="bk-match" data-line="${esc(l.id)}" data-kind="${cands[0].kind}" data-id="${esc(cands[0].id)}" onclick="bkMatch(this.dataset.line,this.dataset.kind,this.dataset.id)" style="${btn};background:var(--navy);color:#fff;border-color:var(--navy)">Match</button>`; }
       else if (cands.length > 1) { mid = `<div style="font-size:12px;color:var(--muted)">${cands.length} records could match</div>`; act = `<button class="bk-choose" data-line="${esc(l.id)}" onclick="bkChoose(this.dataset.line)" style="${btn};background:var(--navy);color:#fff;border-color:var(--navy)">Choose…</button>`; }
       else { mid = `<div style="font-size:12px;color:var(--muted)">No matching record yet</div>`; act = `<button class="bk-add" data-line="${esc(l.id)}" onclick="bkAddRecord(this.dataset.line)" style="${btn}">${amt > 0 ? '+ Add income' : '+ Add expense'}</button>`; }
@@ -6724,6 +6727,7 @@ function bkRenderAccount() {
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px">
       <div><button class="btn btn-secondary" onclick="bkRenderList()">← All accounts</button> <b style="margin-left:8px;font-size:16px">${card ? '💳' : '🏦'} ${esc(a.name)}</b></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">${obvious.length ? `<button class="btn btn-secondary" id="bk-all" onclick="bkMatchAll()">✨ Match all obvious (${obvious.length})</button>` : ''}<button class="btn btn-primary" onclick="bkImportOpen('${esc(a.id)}')">⬆ Import statement</button></div></div>
+    ${bkReconPanel(a)}
     <div class="card" style="padding:0"><div style="display:flex;flex-wrap:wrap;border-bottom:1px solid var(--border)">${tabBtn('review', 'To review', s.review)}${tabBtn('matched', 'Matched', s.matched)}${tabBtn('ignored', 'Ignored', s.ignored)}</div>
       <div style="overflow-x:auto">${show.length ? `<table class="data-table" style="min-width:720px"><thead><tr><th>Date</th><th>Bank description</th><th style="text-align:right">Amount</th><th>In your books</th><th></th></tr></thead><tbody>${show.map(rowHtml).join('')}</tbody></table>`
         : `<div class="empty" style="padding:34px 20px"><div class="empty-icon">${bk.tab === 'review' && s.total ? '🎉' : '📄'}</div>${bk.tab === 'review' ? (s.total ? 'Everything is matched or ignored.' : 'No statement lines yet. Use “Import statement” to add some.') : 'Nothing here yet.'}</div>`}</div></div>
@@ -6783,6 +6787,68 @@ window.bkAddRecord = function (lineId) {
   const amt = Math.abs(parseFloat(l.amount));
   if (parseFloat(l.amount) > 0) openIncomeModal(null, { income_date: l.txn_date, amount: amt, source: l.description, payment_method: 'Bank Transfer', deposit_account_id: window._bk.acct });
   else openExpenseModal({ expense_date: l.txn_date, amount: amt, merchant: l.description });
+};
+
+
+// ── reconciliation sign-off (staff sign; clients only see the result) ──
+function bkReconPanel(a) {
+  const bk = window._bk, rs = bk.recons.filter(r => r.account_id === a.id).sort((x, y) => String(x.period_end).localeCompare(String(y.period_end)));
+  const last = rs[rs.length - 1], card = a.type === 'Liability';
+  const waiting = bk.lines.filter(l => l.account_id === a.id && !l.reconciliation_id).length;
+  let txt;
+  if (last) txt = `<b>🔒 Reconciled through ${esc(last.period_end)}</b> · ${card ? 'balance owed' : 'balance'} ${bizMoney(last.ending_balance)} · signed by ${esc(last.signed_by_email || 'the firm')} on ${esc(String(last.signed_at).slice(0, 10))}${last.note ? ` · <span style="color:var(--muted)">${esc(last.note)}</span>` : ''}`;
+  else txt = `<b>Not reconciled yet.</b> <span style="color:var(--muted)">${STATE.isStaff ? 'When every line is matched or ignored, sign off against the statement balance.' : 'Your accountant signs off once your statement agrees with your books.'}</span>`;
+  const btns = STATE.isStaff ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${waiting ? `<button class="btn btn-primary" id="bk-recon-open" onclick="bkReconOpen('${esc(a.id)}')">✓ Reconcile…</button>` : ''}${last ? `<button class="btn btn-secondary bk-reopen" data-id="${esc(last.id)}" onclick="bkReopen(this.dataset.id)">Reopen last</button>` : ''}</div>` : '';
+  return `<div class="card" style="padding:12px 16px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><div id="bk-recon-status" style="font-size:13px;min-width:0;overflow-wrap:anywhere">${txt}</div>${btns}</div>`;
+}
+window.bkReconOpen = function (acctId) {
+  const bk = window._bk, a = bk.accts.find(x => x.id === acctId); if (!a) return;
+  const open = bk.lines.filter(l => l.account_id === acctId && !l.reconciliation_id).sort((x, y) => String(x.txn_date).localeCompare(String(y.txn_date)));
+  if (!open.length) return;
+  const rs = bk.recons.filter(r => r.account_id === acctId).sort((x, y) => String(x.period_end).localeCompare(String(y.period_end))), prev = rs[rs.length - 1];
+  const endDef = open[open.length - 1].txn_date, card = a.type === 'Liability';
+  const lab = 'font-size:12px;font-weight:600;display:block;margin-bottom:4px', inp = 'width:100%;box-sizing:border-box;min-width:0';
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'bk-recon'; window._bkRec = { acctId, prev, card };
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:520px"><div class="modal-header"><h3>Reconcile — ${esc(a.name)}</h3><button class="modal-close" onclick="closeModal('bk-recon')" aria-label="Close">×</button></div>
+    <div class="modal-body"><p style="font-size:13px;color:var(--muted);margin:0 0 12px">Take the numbers from the bank's printed or online statement. Everything up to the statement date is checked together.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px;margin-bottom:10px">
+        <div><label style="${lab}">Statement date *</label><input id="rc-end" type="date" class="input" style="${inp}" value="${esc(endDef)}" oninput="bkReconCalc()"></div>
+        <div><label style="${lab}">${card ? 'Amount owed on the statement *' : 'Ending balance on the statement *'}</label><input id="rc-bal" type="number" step="0.01" class="input" style="${inp}" oninput="bkReconCalc()"></div>
+        <div><label style="${lab}">${card ? 'Amount owed at the start' : 'Beginning balance'} ${prev ? '(from last sign-off)' : '*'}</label><input id="rc-beg" type="number" step="0.01" class="input" style="${inp}" ${prev ? `value="${esc(prev.ending_balance)}" disabled` : 'oninput="bkReconCalc()"'}></div>
+        <div><label style="${lab}">Note (optional)</label><input id="rc-note" class="input" style="${inp}" maxlength="200"></div></div>
+      <div id="rc-sum" style="border:1px solid var(--border);border-radius:8px;padding:12px;font-size:13px"></div><div id="rc-err" style="color:var(--red);font-size:13px;margin-top:8px"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('bk-recon')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button><button class="btn btn-primary" id="rc-go" onclick="bkReconSign()" disabled>Sign off</button></div></div>`;
+  document.body.appendChild(bd);
+  // pre-fill the statement balance from the last line's running balance when the bank file had one
+  const lastBal = [...open].reverse().find(l => l.txn_date <= endDef && l.balance != null); if (lastBal) document.getElementById('rc-bal').value = parseFloat(lastBal.balance).toFixed(2);
+  bkReconCalc();
+};
+window.bkReconCalc = function () {
+  const R = window._bkRec, bk = window._bk, g = id => document.getElementById(id); if (!R || !g('rc-end')) return;
+  const end = g('rc-end').value, lines = bk.lines.filter(l => l.account_id === R.acctId && !l.reconciliation_id && end && l.txn_date <= end);
+  const sum = lines.reduce((t, l) => t + parseFloat(l.amount), 0), open = lines.filter(l => l.status === 'unmatched').length;
+  const bal = g('rc-bal').value === '' ? null : parseFloat(g('rc-bal').value), beg = R.prev ? parseFloat(R.prev.ending_balance) : (g('rc-beg').value === '' ? null : parseFloat(g('rc-beg').value));
+  const factor = R.card ? -1 : 1, expected = beg == null ? null : beg + factor * sum, diff = (bal == null || expected == null) ? null : Math.round((bal - expected) * 100) / 100;
+  const ok = lines.length > 0 && open === 0 && diff != null && Math.abs(diff) < 0.005;
+  const row = (a, b) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${a}</span><b style="font-variant-numeric:tabular-nums">${b}</b></div>`;
+  g('rc-sum').innerHTML = row(`Statement lines up to this date`, lines.length) + (open ? row('<span style="color:var(--red)">Still to review</span>', `<span style="color:var(--red)">${open}</span>`) : '') +
+    row(R.card ? 'Net change in amount owed' : 'Net movement', (R.card ? -sum : sum) < 0 ? '−' + bizMoney(Math.abs(sum)) : bizMoney(Math.abs(sum))) + row(R.card ? 'Books say you owe' : 'Books say the balance is', expected == null ? '—' : bizMoney(expected)) +
+    `<div style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px">${row('Difference', diff == null ? '—' : `<span style="color:${ok ? 'var(--green)' : 'var(--red)'}">${diff < 0 ? '−' : ''}${bizMoney(Math.abs(diff))}${ok ? ' ✓' : ''}</span>`)}</div>`;
+  g('rc-go').disabled = !ok;
+  g('rc-err').textContent = open ? `Match or ignore the ${open} remaining line${open === 1 ? '' : 's'} first.` : (diff != null && !ok && lines.length ? 'The difference must be $0.00. A missing line, a wrong amount or a wrong beginning balance are the usual causes.' : '');
+};
+window.bkReconSign = async function () {
+  const R = window._bkRec, g = id => document.getElementById(id); g('rc-go').disabled = true;
+  const args = { p_account: R.acctId, p_end: g('rc-end').value, p_ending_balance: parseFloat(g('rc-bal').value), p_beginning_balance: R.prev ? null : parseFloat(g('rc-beg').value), p_note: g('rc-note').value || null };
+  const { error } = await sb.rpc('sign_off_reconciliation', args);
+  if (error) { g('rc-go').disabled = false; g('rc-err').textContent = error.message; return; }
+  closeModal('bk-recon'); showToast('✓ Reconciliation signed off', 'green'); await bkReload();
+};
+window.bkReopen = async function (id) {
+  if (!confirm('Reopen the last sign-off? Its lines become editable again until you sign off again.')) return;
+  const { error } = await sb.rpc('reopen_reconciliation', { p_recon: id });
+  if (error) { alert(error.message); return; }
+  await bkReload();
 };
 
 // ── add a bank / credit card account ──
