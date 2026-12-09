@@ -7266,7 +7266,10 @@ async function renderFilingDelivery(taxReturnId, clientId, container) {
              onclick="taxRevokeDelivery('${d.id}','${taxReturnId}','${clientId}')">
              ↩ Revoke
            </button>`
-        : '');
+        : `<button class="btn btn-primary" style="font-size:11px;padding:3px 9px"
+             onclick="taxPublishDelivery('${d.id}','${taxReturnId}','${clientId}')">
+             ✅ Re-publish
+           </button>`);
     return `
       <tr>
         <td style="font-weight:600">${esc(d.label)}</td>
@@ -7658,7 +7661,7 @@ async function openDeliveryFile(path) {
 }
 
 async function taxPublishDelivery(deliveryId, taxReturnId, clientId) {
-  if (!confirm('Publish this document? The client will be able to see it immediately.')) return;
+  if (!confirm('Publish this document? The people it is assigned to will be able to see it immediately.')) return;
 
   const staffRow = STATE.staffRow;
   const staffId = staffRow?.id || null;
