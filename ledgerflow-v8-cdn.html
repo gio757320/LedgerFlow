@@ -1285,7 +1285,17 @@ function showApp() {
   // Individual clients land on cp-home; others on dashboard
   const isIndividual = !STATE.isStaff && STATE.clientRow &&
     (STATE.clientRow.client_type || 'personal') !== 'business';
-  navigateTo(STATE.isMember ? (isIndividual ? 'cp-incometax' : 'tax') : (isIndividual ? 'cp-home' : 'dashboard'));
+  let landing = STATE.isMember ? (isIndividual ? 'cp-incometax' : 'tax') : (isIndividual ? 'cp-home' : 'dashboard');
+  if (STATE.isStaff) {
+    // Staff: come back to the page they were on, together with the same scope
+    try {
+      const saved = localStorage.getItem('lf_screen');
+      const needsClient = ['client-overview', 'client-documents', 'bankimport', 'reconcile'];
+      const btn = saved && [...document.querySelectorAll('#sidenav [data-screen]')].find(b => b.dataset.screen === saved && !b.hidden);
+      if (btn && (!needsClient.includes(saved) || STATE.selectedClientId)) landing = saved;
+    } catch (_) {}
+  }
+  navigateTo(landing);
 
   // Start notification badge polling (every 60 seconds)
   if (window._notifInterval) clearInterval(window._notifInterval);
@@ -1334,11 +1344,13 @@ function updateClientWorkspaceNav() {
 // ════════════════════════════════════════════════════════════
 function navigateTo(screen) {
   STATE.currentScreen = screen;
+  if (STATE.isStaff) { try { localStorage.setItem('lf_screen', screen); } catch (_) {} }
   document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.screen === screen));
   renderScreen(screen);
 }
 function renderScreen(screen) {
   const container = document.getElementById('screen-container');
+  if (STATE.isStaff) updateClientDropdown();
   switch (screen) {
     case 'dashboard':
       renderDashboard(container);
@@ -4653,10 +4665,22 @@ function openClientDetail(c) {
   }
 }
 function updateClientDropdown() {
-  const sel = document.getElementById('client-select');
-  if (sel) sel.value = STATE.selectedClientId || '';
-  const tSel = document.getElementById('topbar-client-select');
-  if (tSel) tSel.value = STATE.selectedClientId || '';
+  const want = STATE.selectedClientId || '';
+  const selIds = ['client-select', 'topbar-client-select'];
+  const hasOpt = id => { const s = document.getElementById(id); return !s || [...s.options].some(o => o.value === want); };
+  // The active entity may have been added after the list was built: rebuild the list first
+  if (want && !selIds.every(hasOpt)) populateClientSelect();
+  selIds.forEach(id => {
+    const s = document.getElementById(id);
+    if (!s) return;
+    s.value = want;
+    // Still missing: add it, so the dropdown can never silently show "All clients" for a client page
+    if (want && s.value !== want) {
+      const o = document.createElement('option');
+      o.value = want; o.textContent = selectedClientName();
+      s.appendChild(o); s.value = want;
+    }
+  });
   // Update topbar client badge text (legacy compat)
   const badge = document.getElementById('topbar-client-badge');
   if (badge) {
