@@ -178,6 +178,8 @@ body.client-portal {
 /* Sidebar: ivory, warm border, light-mode vars */
 body.client-portal #sidenav { background: #faf9f7; border-right-color: #e8e4de; }
 body.client-portal .nav-label { color: #9fa8a3; }
+body.staff-menu #nav-main-section, body.staff-menu #nav-biz-section { display: none !important; }
+.nav-item.nav-sub { padding-left: 38px; font-size: 12.5px; }
 body.client-portal .nav-item { color: #374151; }
 body.client-portal .nav-item:hover { background: #f0ede8; color: #1a2535; }
 body.client-portal .nav-item.active {
@@ -1242,6 +1244,8 @@ function showApp() {
 
   // Scope client-portal styling (ivory sidebar, cobalt active)
   document.body.classList.toggle('client-portal', !STATE.isStaff);
+  document.body.classList.toggle('staff-menu', !!STATE.isStaff);
+  if (STATE.isStaff) buildStaffMenu();
 
   // Client portal compact sticky header
   const cpHdr = document.getElementById('client-portal-sticky-hdr');
@@ -1383,6 +1387,73 @@ function showApp() {
   if (window._notifInterval) clearInterval(window._notifInterval);
   refreshNotificationBadges();
   window._notifInterval = setInterval(refreshNotificationBadges, 60000);
+}
+
+// ════════════════════════════════════════════════════════════
+//  STAFF MENU (Dec 9 2026): Main · selected client · Firm Work · Firm Settings
+//  Re-uses the existing buttons (so badges and show/hide rules keep working) and only runs for staff.
+// ════════════════════════════════════════════════════════════
+function buildStaffMenu() {
+  if (window._staffMenuBuilt) return; window._staffMenuBuilt = true;
+  const $ = id => document.getElementById(id);
+  const mk = (screen, icon, label, id, cls) => { const b = document.createElement('button'); b.className = 'nav-item' + (cls ? ' ' + cls : ''); b.dataset.screen = screen; if (id) b.id = id; b.innerHTML = `<span class="icon">${icon}</span> ${label}`; return b; };
+  const setLabel = (b, icon, label) => { if (b) b.innerHTML = `<span class="icon">${icon}</span> ${label}`; };
+  const byScreen = (root, sc) => root && root.querySelector(`[data-screen="${sc}"]`);
+
+  // 1) Main
+  const main = document.createElement('div'); main.className = 'nav-section'; main.id = 'nav-s-main';
+  main.innerHTML = '<div class="nav-label">Main</div>';
+  const dash = $('nav-dashboard-btn'), clients = $('nav-clients-btn'), oldMsg = $('nav-messages-btn');
+  const msg = mk('messages', '💬', 'Message Center', 'nav-s-messages');
+  const badge = $('nav-messages-badge'); if (badge) msg.appendChild(badge);
+  main.append(dash, msg, clients);
+  $('nav-main-section').before(main);
+
+  // 2) Selected client
+  const ws = $('nav-client-ws-section'), wsLabel = $('nav-client-ws-label');
+  const bank = $('nav-bizbank-btn'); setLabel(bank, '🏦', 'Bank and Credit Cards');
+  const sub = document.createElement('div'); sub.id = 'nav-bank-sub'; sub.hidden = true;
+  const subBank = mk('bizbank-bank', '⬆️', 'Bank Statement Import', 'nav-s-bank-import', 'nav-sub');
+  const subCard = mk('bizbank-card', '💳', 'Credit Card Statement Import', 'nav-s-card-import', 'nav-sub');
+  const recon = $('nav-reconcile-btn'); recon.classList.add('nav-sub');
+  const old = $('nav-bankimport-btn'); old.classList.add('nav-sub'); setLabel(old, '🏦', 'Ledger Bank Import');
+  sub.append(subBank, subCard, recon, old);
+  setLabel($('nav-accounts-btn'), '📒', 'Chart of Accounts'); setLabel($('nav-biztransactions-btn'), '🔁', 'Transactions');
+  setLabel($('nav-journal-btn'), '📋', 'Journal Entries'); setLabel($('nav-items-btn'), '📦', 'Items and Inventory');
+  const inv = $('nav-invoices-btn'); setLabel(inv, '🧾', 'Sales (Invoices)'); inv.hidden = true;
+  const exp = $('nav-expenses-btn'); setLabel(exp, '💸', 'Expenses &ndash; Bills');
+  setLabel($('nav-contacts-btn'), '👥', 'Customers'); setLabel($('nav-vendors-btn'), '🏪', 'Vendors');
+  const emp = mk('bizemployees', '🧑‍💼', 'Employees', 'nav-s-employees'); emp.hidden = true;
+  setLabel($('nav-biztaxes-btn'), '🧮', 'Taxes');
+  [$('nav-client-overview-btn'), $('nav-client-docs-btn'), bank, sub, $('nav-accounts-btn'), $('nav-biztransactions-btn'), $('nav-journal-btn'), $('nav-items-btn'), inv, exp, $('nav-contacts-btn'), $('nav-vendors-btn'), emp, $('nav-biztaxes-btn')]
+    .forEach(n => ws.appendChild(n));
+  [inv, exp, $('nav-accounts-btn'), $('nav-journal-btn'), $('nav-items-btn'), $('nav-contacts-btn'), $('nav-vendors-btn'), $('nav-biztaxes-btn'), $('nav-biztransactions-btn'), bank].forEach(n => { n.hidden = true; });
+
+  // 3) Firm Work: Reports, Payroll, Tax Returns, Document Queue, RouteWorth
+  const work = $('nav-payrolltax-section'); work.querySelector('.nav-label').textContent = 'Firm Work';
+  const firm = $('nav-staff-only');
+  const reports = byScreen(firm, 'reports'), adminInv = byScreen(firm, 'adminInvoices'), rw = $('nav-routeworth-btn'), dq = $('nav-doc-queue-btn');
+  work.prepend(work.querySelector('.nav-label'));
+  work.insertBefore(reports, $('nav-payroll-btn'));
+  work.append(dq, rw);
+
+  // 4) Firm Settings
+  firm.querySelector('.nav-label').textContent = 'Firm Settings';
+  setLabel(adminInv, '🧾', 'Invoices (Firm)');
+  const fExp = mk('firmexpenses', '💸', 'Expenses (Firm)', 'nav-s-firm-expenses'), fVen = mk('firmvendors', '🏪', 'Vendors (Firm)', 'nav-s-firm-vendors'), cTypes = mk('clienttypes', '👥', 'Customers / Clients', 'nav-s-client-types');
+  [$('nav-staff-btn'), $('nav-checklist-btn'), adminInv, fExp, fVen, cTypes].forEach(n => firm.appendChild(n));
+}
+function renderFirmPlaceholder(container, title, text) {
+  container.innerHTML = pageShell(title, 'Firm\'s own accounting', '', `<div class="card"><div class="card-body" style="text-align:center;padding:40px 20px"><div style="font-size:34px">🏢</div><div style="font-weight:700;font-size:16px;margin:8px 0 4px">Coming soon</div><div style="font-size:13px;color:var(--muted);max-width:460px;margin:0 auto">${text}</div></div></div>`);
+}
+function renderClientTypes(container) {
+  const rows = (STATE.clientRows || []).filter(r => r.status !== 'inactive');
+  const groups = [['personal', '👤 Individual', 'Personal income tax (I/T)'], ['business', '🏢 Business', 'Bookkeeping and income tax (I/T)']];
+  container.innerHTML = pageShell('Customers / Clients', 'Client types', '', `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px">` + groups.map(g => {
+    const list = rows.filter(r => (r.client_type || 'personal') === g[0]);
+    return `<div class="card"><div class="card-h">${g[1]} <span style="font-weight:400;color:var(--muted);font-size:12px">· ${esc(g[2])} · ${list.length}</span></div><div class="card-body">${list.length ? list.map(r => `<div class="ct-row" data-id="${esc(r.id)}" style="padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer;display:flex;justify-content:space-between;gap:8px"><span>${esc(r.full_name)}</span><span style="font-size:11px;color:var(--muted)">${esc((r.services || []).join(', '))}</span></div>`).join('') : '<div style="color:var(--muted);font-size:13px">No clients of this type yet.</div>'}</div></div>`;
+  }).join('') + `</div><div style="margin-top:12px"><button class="btn btn-primary" onclick="navigateTo('clients')">Open the client list to add or edit clients</button></div>`);
+  container.querySelectorAll('.ct-row').forEach(el => el.addEventListener('click', () => selectClientAndNavigate(el.dataset.id, 'client-overview')));
 }
 
 // ════════════════════════════════════════════════════════════
@@ -1548,7 +1619,19 @@ function renderScreen(screen) {
       renderTransactions(container);
       break;
     case 'bizbank':
+    case 'bizbank-bank':
+    case 'bizbank-card':
+      window._bkFilter = screen === 'bizbank-bank' ? 'bank' : screen === 'bizbank-card' ? 'card' : null;
       renderBank(container);
+      break;
+    case 'firmexpenses':
+      renderFirmPlaceholder(container, 'Expenses (Firm)', 'This will show the firm\'s own expenses, with graphics, once the firm\'s own accounting is set up.');
+      break;
+    case 'firmvendors':
+      renderFirmPlaceholder(container, 'Vendors (Firm)', 'This will list the vendors the firm pays, once the firm\'s own accounting is set up.');
+      break;
+    case 'clienttypes':
+      renderClientTypes(container);
       break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
@@ -5508,7 +5591,8 @@ function updateClientDropdown() {
   if (STATE.isStaff) {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
-    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn','nav-invoices-btn','nav-expenses-btn','nav-accounts-btn','nav-journal-btn','nav-s-employees'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    const bs = document.getElementById('nav-bank-sub'); if (bs) bs.hidden = !show;
   }
 
   const want = STATE.selectedClientId || '';
@@ -5607,7 +5691,7 @@ async function renderAccounts(container) {
 // ════════════════════════════════════════════════════════════
 async function renderExpenses(container) {
   if (STATE.currentScreen === 'biztransactions') return renderTransactions(container);
-  if (STATE.currentScreen === 'bizbank') return renderBank(container);
+  if (String(STATE.currentScreen).startsWith('bizbank')) return renderBank(container);
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
@@ -7093,7 +7177,7 @@ async function renderBank(container) {
   if (!clientId) { container.innerHTML = pageShell('Bank and Credit Cards', '', '', `<div class="empty"><div class="empty-icon">🏦</div>No client selected.</div>`); return; }
   if (window._bk.clientId !== clientId) window._bk = { clientId, accts: [], lines: [], imports: [], recons: [], pools: null, acct: null, tab: 'review' };
   window._incomeClientId = clientId;
-  container.innerHTML = pageShell('Bank and Credit Cards', STATE.isStaff ? selectedClientName() : 'Bring in your bank statements and match each line to your records.', `<button class="btn btn-secondary" onclick="bkAddAccount()">+ Add account</button>`, `<div id="bk-body"><div class="loading-block"><span class="spinner"></span> Loading…</div></div>` + BIZ_INCOME_MODAL_HTML);
+  container.innerHTML = pageShell(window._bkFilter === 'bank' ? 'Bank Statement Import' : window._bkFilter === 'card' ? 'Credit Card Statement Import' : 'Bank and Credit Cards', STATE.isStaff ? selectedClientName() : 'Bring in your bank statements and match each line to your records.', `<button class="btn btn-secondary" onclick="bkAddAccount()">+ Add account</button>`, `<div id="bk-body"><div class="loading-block"><span class="spinner"></span> Loading…</div></div>` + BIZ_INCOME_MODAL_HTML);
   try {
     const pick = await sb.from('accounts').select('id,account_number,name,type').eq('client_id', clientId).eq('is_active', true).in('type', ['Expense', 'Income', 'Revenue']).order('account_number').then(r => r.data || []);
     window._expenseAccounts = pick.filter(a => a.type === 'Expense'); window._incomeAccounts = pick.filter(a => a.type !== 'Expense').map(a => Object.assign({ account_type: a.type }, a));
@@ -7110,7 +7194,7 @@ function bkStats(acctId) {
 function bkRenderList() {
   window._bk.acct = null;
   const body = document.getElementById('bk-body'); if (!body) return;
-  const accts = window._bk.accts;
+  const accts = window._bk.accts.filter(a => !window._bkFilter || (window._bkFilter === 'card') === (a.type === 'Liability'));
   if (!accts.length) {
     body.innerHTML = `<div class="card"><div class="card-body" style="text-align:center;padding:36px 20px"><div style="font-size:34px">🏦</div>
       <div style="font-weight:700;font-size:16px;margin:8px 0 4px">Add your first bank account or credit card</div>
@@ -7861,11 +7945,11 @@ async function renderClientInvoices(container) {
 
   const addBtn = `<button class="btn btn-secondary" onclick="openClientNewInvoiceModal()">+ New Invoice</button>`;
 
-  container.innerHTML = pageShell('My Invoices', clientName, addBtn,
+  container.innerHTML = pageShell(STATE.isStaff ? 'Sales (Invoices)' : 'My Invoices', clientName, addBtn,
     '<div class="loading-block"><span class="spinner"></span> Loading invoices…</div>');
 
   if (!clientId) {
-    container.innerHTML = pageShell('My Invoices', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>');
+    container.innerHTML = pageShell(STATE.isStaff ? 'Sales (Invoices)' : 'My Invoices', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>');
     return;
   }
 
@@ -7876,7 +7960,7 @@ async function renderClientInvoices(container) {
     .order('created_at', { ascending: false });
 
   if (error) {
-    container.innerHTML = pageShell('My Invoices', clientName, addBtn,
+    container.innerHTML = pageShell(STATE.isStaff ? 'Sales (Invoices)' : 'My Invoices', clientName, addBtn,
       `<div class="alert alert-red" style="margin:28px">${esc(error.message)}</div>`);
     return;
   }
@@ -7924,7 +8008,7 @@ async function renderClientInvoices(container) {
         </tbody>
       </table>`;
 
-  container.innerHTML = pageShell('My Invoices', clientName, addBtn, `
+  container.innerHTML = pageShell(STATE.isStaff ? 'Sales (Invoices)' : 'My Invoices', clientName, addBtn, `
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:24px">
       <div class="card"><div class="card-body" style="padding:16px">
         <div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.06em">TOTAL INVOICED</div>
@@ -8198,7 +8282,7 @@ const INCOME_CATEGORIES = [
 
 async function renderIncome(container) {
   if (STATE.currentScreen === 'biztransactions') return renderTransactions(container);
-  if (STATE.currentScreen === 'bizbank') return renderBank(container);
+  if (String(STATE.currentScreen).startsWith('bizbank')) return renderBank(container);
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
   const addBtn = `<button class="btn btn-secondary" onclick="openIncomeModal()">+ Add Income</button>`;
