@@ -1,0 +1,4 @@
+-- 0038: app controls for email alerts (admin: email_alert_status / set_email_alerts; staff: set_client_email_alerts).
+-- Applied through the Supabase connector; see the function bodies in the database.
+-- email_alert_status() and set_email_alerts() require public.is_firm_admin(); set_client_email_alerts() requires public.is_firm_staff().
+-- Execute is granted to authenticated only (never anon).
