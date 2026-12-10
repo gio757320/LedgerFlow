@@ -463,6 +463,30 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 .bh-ic { width:54px; height:54px; border-radius:16px; background:rgba(46,158,107,.12); display:flex; align-items:center; justify-content:center; font-size:26px; margin:0 auto 7px; position:relative; }
 .bh-badge { position:absolute; top:-6px; right:-8px; background:var(--red); color:#fff; border-radius:10px; font-size:10px; font-weight:700; padding:1px 6px; min-width:18px; }
 .bh-arrow { color:var(--muted); align-self:flex-start; margin-top:20px; font-size:18px; }
+/* Calendar of due dates */
+.cal-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+.cal-title { font-size:18px; font-weight:700; min-width:170px; text-align:center; }
+.cal-nav { padding:6px 12px; border-radius:8px; border:1.5px solid var(--border); background:var(--surface); color:var(--text); font-size:14px; font-weight:600; cursor:pointer; }
+.cal-sum { font-size:12.5px; color:var(--muted); margin:2px 0 12px; }
+.cal-grid { display:grid; grid-template-columns: repeat(7, minmax(0,1fr)); border:1px solid var(--border); border-radius:12px; overflow:hidden; background:var(--surface); }
+.cal-dow { padding:7px 6px; font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); background:var(--bg); border-bottom:1px solid var(--border); text-align:center; }
+.cal-cell { min-height:92px; padding:5px 5px 4px; border-right:1px solid var(--border); border-bottom:1px solid var(--border); cursor:pointer; min-width:0; text-align:left; background:var(--surface); display:flex; flex-direction:column; gap:3px; font:inherit; color:var(--text); }
+.cal-cell:nth-child(7n) { border-right:none; }
+.cal-cell.out { background:var(--bg); opacity:.6; }
+.cal-cell.sel { outline:2px solid var(--green); outline-offset:-2px; }
+.cal-cell:hover { background:rgba(46,158,107,.07); }
+.cal-day { font-size:12px; font-weight:700; }
+.cal-cell.today .cal-day { background:var(--green); color:#fff; border-radius:10px; padding:0 7px; display:inline-block; width:fit-content; }
+.cal-chip { display:flex; align-items:center; gap:4px; font-size:11px; line-height:1.25; min-width:0; }
+.cal-chip i { width:7px; height:7px; border-radius:50%; flex:none; }
+.cal-chip b { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cal-more { font-size:10.5px; color:var(--muted); }
+.cal-list { margin-top:16px; }
+.cal-row { display:flex; align-items:center; gap:10px; padding:9px 4px; border-bottom:1px solid var(--border); font-size:13px; }
+.cal-row i { width:10px; height:10px; border-radius:50%; flex:none; }
+.cal-row .cal-what { flex:1; min-width:0; }
+.cal-row .cal-what small { display:block; color:var(--muted); font-size:11.5px; }
+@media (max-width: 640px) { .cal-cell { min-height:56px; padding:3px; } .cal-chip b { display:none; } .cal-chip { display:inline-flex; margin-right:2px; } .cal-more { display:none; } }
 .tk-chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
 .tk-chip { padding:6px 14px; border-radius:20px; border:1.5px solid var(--border); background:var(--surface); color:var(--text); font-size:13px; font-weight:600; }
 .tk-chip.active { background:var(--green); border-color:var(--green); color:#fff; }
@@ -613,6 +637,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
         <button class="nav-item" data-screen="dashboard"><span class="icon">📊</span> Dashboard</button>
         <button class="nav-item" data-screen="incometracker"><span class="icon">💵</span> Income Tracker</button>
         <button class="nav-item" data-screen="billtracker"><span class="icon">🧾</span> Bill Tracker</button>
+        <button class="nav-item" data-screen="calendar"><span class="icon">📅</span> Calendar</button>
         <button class="nav-item" data-screen="bizbank"><span class="icon">🏦</span> Bank and Credit Cards</button>
         <button class="nav-item" data-screen="biztransactions"><span class="icon">🔁</span> Transactions</button>
         <button class="nav-item" data-screen="bizitems"><span class="icon">📦</span> Items and Inventory</button>
@@ -1505,7 +1530,7 @@ function buildStaffMenu() {
   const dash = $('nav-dashboard-btn'), clients = $('nav-clients-btn'), oldMsg = $('nav-messages-btn');
   const msg = mk('messages', '💬', 'Message Center', 'nav-s-messages');
   const badge = $('nav-messages-badge'); if (badge) msg.appendChild(badge);
-  main.append(dash, msg, clients);
+  main.append(dash, msg, mk('calendar', '📅', 'Calendar', 'nav-s-calendar'), clients);
   $('nav-main-section').before(main);
 
   // 2) Selected client
@@ -1745,6 +1770,9 @@ function renderScreen(screen) {
       break;
     case 'billtracker':
       renderBillTracker(container);
+      break;
+    case 'calendar':
+      renderCalendar(container);
       break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
@@ -6443,7 +6471,7 @@ function bizChips(prefix, current, list) {
   return `<div class="tk-chips">${list.map(([k, l, n]) => `<button class="tk-chip${k === current ? ' active' : ''}" onclick="bizTrackSet('${prefix}','${k}')">${esc(l)}${n !== undefined ? ` (${n})` : ''}</button>`).join('')}</div>`;
 }
 window.bizTrackSet = function (prefix, key) {
-  if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else if (prefix === 'fd') { window._fd.tab = key; fdDraw(); } else { window._btFilter = key; drawBillTracker(); }
+  if (prefix === 'cal') { calFilter(key); } else if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else if (prefix === 'fd') { window._fd.tab = key; fdDraw(); } else { window._btFilter = key; drawBillTracker(); }
 };
 function bizWhen(due, today) {
   if (!due) return '';
@@ -6451,6 +6479,118 @@ function bizWhen(due, today) {
   if (d < 0) return `${-d} day${d === -1 ? '' : 's'} late`;
   if (d === 0) return 'due today';
   return `due in ${d} day${d === 1 ? '' : 's'}`;
+}
+
+// ── CALENDAR OF DUE DATES ──
+const CAL_KINDS = {
+  bill:    { l: 'Bills to pay',      c: '#c0392b' },
+  collect: { l: 'Money to collect',  c: '#2e9e6b' },
+  task:    { l: 'Tasks',             c: '#3b6fd4' },
+  firminv: { l: 'Firm invoices',     c: '#b8860b' },
+  close:   { l: 'Month-end close',   c: '#7b4fb8' }
+};
+function calIso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+async function renderCalendar(container) {
+  const now = new Date();
+  if (!window._cal) window._cal = { y: now.getFullYear(), m: now.getMonth(), filter: 'all', sel: null, items: [], list: [] };
+  const staffAll = STATE.isStaff && !bizCid();
+  const who = staffAll ? 'All clients' : bizClientTitleName();
+  container.innerHTML = pageShell('Calendar', 'Due dates' + (who ? ' · ' + who : ''), '', '<div id="cal-wrap"><span class="spinner"></span></div>');
+  window._cal.sel = null;
+  await calLoad();
+  calDraw();
+}
+async function calLoad() {
+  const c = window._cal, cid = bizCid(), staff = STATE.isStaff, staffAll = staff && !cid;
+  const first = new Date(c.y, c.m, 1), last = new Date(c.y, c.m + 1, 0);
+  const from = calIso(new Date(Math.min(first.getTime() - 7 * 86400000, Date.now() - 60 * 86400000)));
+  const to = calIso(new Date(last.getTime() + 7 * 86400000));
+  const ids = staffAll ? new Set((STATE.clientRows || []).map(r => r.id)) : null;
+  const names = {}; (STATE.clientRows || []).forEach(r => { names[r.id] = r.full_name; });
+  const scope = q => (cid ? q.eq('client_id', cid) : q);
+  const safe = p => p.then(r => r.data || [], () => []);
+  const today = new Date();
+  const closeOk = staff && (c.y < today.getFullYear() || (c.y === today.getFullYear() && c.m <= today.getMonth()));
+  const period = calIso(new Date(c.y, c.m - 1, 1));
+  const [bills, cols, tasks, finv, close] = await Promise.all([
+    safe(scope(sb.from('expenses').select('id,client_id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
+    safe(scope(sb.from('client_invoices').select('id,client_id,customer_name,total,due_date,status').eq('status', 'sent').not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
+    safe(scope(sb.from('client_tasks').select('id,client_id,title,due_date').eq('completed', false).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
+    safe(scope(sb.from('invoices').select('id,client_id,invoice_number,amount,due_date,status,paid_date').is('paid_date', null).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
+    closeOk ? sb.rpc('firm_close_queue', { p_period: period }).then(r => r.data || [], () => []) : Promise.resolve([])
+  ]);
+  const ok = r => !ids || ids.has(r.client_id);
+  const items = [];
+  bills.filter(ok).forEach(r => items.push({ k: 'bill', cid: r.client_id, date: r.due_date, label: r.merchant || 'Bill', amt: Number(r.amount) || 0 }));
+  cols.filter(ok).forEach(r => items.push({ k: 'collect', cid: r.client_id, date: r.due_date, label: (r.customer_name || 'Customer') + ' owes', amt: Number(r.total) || 0 }));
+  tasks.filter(ok).forEach(r => items.push({ k: 'task', cid: r.client_id, date: r.due_date, label: r.title || 'Task' }));
+  finv.filter(r => ok(r) && !['paid', 'void'].includes(String(r.status || '').toLowerCase())).forEach(r => items.push({ k: 'firminv', cid: r.client_id, date: r.due_date, label: 'Invoice ' + (r.invoice_number || '') + ' from the firm', amt: Number(r.amount) || 0 }));
+  (close || []).filter(r => (!cid || r.client_id === cid) && r.due_date).forEach(r => items.push({ k: 'close', cid: r.client_id, date: r.due_date, label: 'Close the books — ' + r.step }));
+  items.forEach(it => { it.client = names[it.cid] || ''; });
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  c.items = items;
+}
+function calGo(i) {
+  const it = (window._cal.list || [])[i]; if (!it) return;
+  const scr = it.k === 'bill' ? 'billtracker' : it.k === 'collect' ? 'incometracker' : (STATE.isStaff ? 'client-overview' : 'bizhome');
+  if (STATE.isStaff) selectClientAndNavigate(it.cid, scr); else navigateTo(scr);
+}
+window.calGo = calGo;
+window.calMove = async function (d) {
+  const c = window._cal;
+  if (d === 0) { const n = new Date(); c.y = n.getFullYear(); c.m = n.getMonth(); }
+  else { const x = new Date(c.y, c.m + d, 1); c.y = x.getFullYear(); c.m = x.getMonth(); }
+  c.sel = null; const w = document.getElementById('cal-wrap'); if (w) w.innerHTML = '<span class="spinner"></span>';
+  await calLoad(); calDraw();
+};
+window.calPick = function (iso) { window._cal.sel = window._cal.sel === iso ? null : iso; calDraw(); };
+window.calFilter = function (k) { window._cal.filter = k; calDraw(); };
+function calDraw() {
+  const wrap = document.getElementById('cal-wrap'); if (!wrap) return;
+  const c = window._cal, staffAll = STATE.isStaff && !bizCid();
+  const today = bizTodayStr();
+  const all = c.items.filter(i => c.filter === 'all' || i.k === c.filter);
+  const byDate = {}; all.forEach(i => { (byDate[i.date] = byDate[i.date] || []).push(i); });
+  const first = new Date(c.y, c.m, 1), start = new Date(c.y, c.m, 1 - first.getDay());
+  const monthName = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  // month summary
+  const inMonth = c.items.filter(i => i.date.slice(0, 7) === calIso(first).slice(0, 7));
+  const sum = k => inMonth.filter(i => i.k === k);
+  const money = k => sum(k).reduce((s, i) => s + (i.amt || 0), 0);
+  const parts = [];
+  if (sum('bill').length) parts.push(`${sum('bill').length} bill${sum('bill').length > 1 ? 's' : ''} to pay (${bizMoney(money('bill'))})`);
+  if (sum('collect').length) parts.push(`${sum('collect').length} invoice${sum('collect').length > 1 ? 's' : ''} to collect (${bizMoney(money('collect'))})`);
+  if (sum('firminv').length) parts.push(`${sum('firminv').length} firm invoice${sum('firminv').length > 1 ? 's' : ''} (${bizMoney(money('firminv'))})`);
+  if (sum('task').length) parts.push(`${sum('task').length} task${sum('task').length > 1 ? 's' : ''}`);
+  if (sum('close').length) parts.push(`${sum('close').length} month-end close${sum('close').length > 1 ? 's' : ''}`);
+  const present = ['bill', 'collect', 'task', 'firminv', 'close'].filter(k => c.items.some(i => i.k === k));
+  const chips = bizChips('cal', c.filter, [['all', 'All'], ...present.map(k => [k, CAL_KINDS[k].l])]);
+  let cells = '';
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i), iso = calIso(d), its = byDate[iso] || [];
+    if (i >= 35 && d.getMonth() !== c.m) break;
+    const shown = its.slice(0, 3).map(it => `<span class="cal-chip" title="${esc(it.label)}"><i style="background:${CAL_KINDS[it.k].c}"></i><b>${esc((staffAll && it.client ? it.client.split(' ')[0] + ': ' : '') + it.label)}</b></span>`).join('');
+    cells += `<button type="button" class="cal-cell${d.getMonth() !== c.m ? ' out' : ''}${iso === today ? ' today' : ''}${iso === c.sel ? ' sel' : ''}" onclick="calPick('${iso}')"><span class="cal-day">${d.getDate()}</span>${shown}${its.length > 3 ? `<span class="cal-more">+${its.length - 3} more</span>` : ''}</button>`;
+  }
+  // list under the grid
+  let listItems, listTitle;
+  if (c.sel) { listItems = all.filter(i => i.date === c.sel); listTitle = fmtDate(c.sel); }
+  else {
+    const lim = bizAddDays(14);
+    listItems = all.filter(i => i.date <= lim && i.date >= bizAddDays(-60));
+    listTitle = 'Overdue and coming up (next 14 days)';
+  }
+  c.list = listItems;
+  const rows = listItems.map((it, n) => {
+    const late = it.date < today;
+    return `<div class="cal-row"><i style="background:${CAL_KINDS[it.k].c}"></i><div class="cal-what">${esc(it.label)}${staffAll && it.client ? ` <small>${esc(it.client)}</small>` : ''}</div>${it.amt ? `<div class="tk-num">${bizMoney(it.amt)}</div>` : ''}<div style="font-size:12px;${late ? 'color:var(--red);font-weight:600' : 'color:var(--muted)'}">${esc(fmtDate(it.date))} · ${esc(bizWhen(it.date, today))}</div><button class="btn btn-secondary" style="font-size:12px;padding:4px 10px" onclick="calGo(${n})">Open</button></div>`;
+  }).join('') || '<div style="color:var(--muted);font-size:13px;padding:10px 4px">Nothing due' + (c.sel ? ' on this day.' : ' right now. 🎉') + '</div>';
+  wrap.innerHTML = `
+    <div class="cal-bar"><button class="cal-nav" onclick="calMove(-1)" aria-label="Previous month">‹</button><div class="cal-title">${esc(monthName)}</div><button class="cal-nav" onclick="calMove(1)" aria-label="Next month">›</button><button class="cal-nav" onclick="calMove(0)">Today</button></div>
+    ${chips}
+    <div class="cal-sum">${parts.length ? 'This month: ' + parts.join(' · ') : 'Nothing due this month.'}</div>
+    <div class="cal-grid">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(x => `<div class="cal-dow">${x}</div>`).join('')}${cells}</div>
+    <div class="cal-list"><div style="font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;margin-bottom:4px">${esc(listTitle)}</div>${rows}</div>`;
 }
 
 // ── INCOME TRACKER (invoices) ──
