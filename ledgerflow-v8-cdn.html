@@ -2073,7 +2073,15 @@ async function renderDashboard(container) {
 
   // Load counts — filter by selected client when one is chosen
   const cid = STATE.selectedClientId;
-  if (!cid) fdMount(container);
+  if (!cid) { fdMount(container); fcMount(container); }
+  else {
+    // A business client is selected: show the same business snapshot the client sees
+    const cr = (STATE.clientRows || []).find(r => r.id === cid);
+    if (cr && (cr.client_type || 'personal') === 'business') {
+      const kp = container.querySelector('#dash-kpi-row');
+      if (kp) { kp.insertAdjacentHTML('afterend', '<div id="biz-charts" style="margin:4px 0 22px"></div>'); renderBizCharts(cr); }
+    }
+  }
 
   // Show RouteWorth tile/quicklink only when the selected client has the service
   const selClientRow = cid ? (STATE.clientRows || []).find(r => r.id === cid) : null;
@@ -3343,18 +3351,19 @@ function bizLines(series, label) {
   });
   return f.open + f.grid + out + '</svg>';
 }
-function bizDonut(slices, totalLabel) {
+function bizDonut(slices, totalLabel, fmtV, aria) {
+  const fv = fmtV || bizMoney, fc = fmtV || bizCompact;
   const total = slices.reduce((s, x) => s + x.value, 0);
   const R = 62, C = 2 * Math.PI * R;
   let off = 0, arcs = '';
   slices.forEach(s => {
     const len = C * s.value / total;
-    arcs += `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${s.color}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"><title>${esc(s.name)}: ${bizMoney(s.value)} (${(100 * s.value / total).toFixed(1)}%)</title></circle>`;
+    arcs += `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${s.color}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"><title>${esc(s.name)}: ${fv(s.value)} (${(100 * s.value / total).toFixed(1)}%)</title></circle>`;
     off += len;
   });
-  return `<svg viewBox="0 0 180 180" style="width:100%;max-width:190px;height:auto;display:block" role="img" aria-label="Expenses by category">${arcs}` +
+  return `<svg viewBox="0 0 180 180" style="width:100%;max-width:190px;height:auto;display:block" role="img" aria-label="${esc(aria || 'Expenses by category')}">${arcs}` +
     `<text x="90" y="84" text-anchor="middle" font-size="10" fill="${BIZ_C.text}">${esc(totalLabel)}</text>` +
-    `<text x="90" y="102" text-anchor="middle" font-size="14" font-weight="700" fill="${BIZ_C.ink}">${bizCompact(total)}</text></svg>`;
+    `<text x="90" y="102" text-anchor="middle" font-size="14" font-weight="700" fill="${BIZ_C.ink}">${fc(total)}</text></svg>`;
 }
 function bizLegend(items) {
   return `<div style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:${BIZ_C.text};margin-bottom:8px">` +
@@ -6412,6 +6421,66 @@ window.fdClose = async function (cid) {
   showToast('Month marked closed.');
   fdLoad();
 };
+
+// ── FIRM SNAPSHOT: charts on the staff Dashboard when no client is selected ──
+const FC_STATUS = { not_started: 'Not started', in_progress: 'In progress', review: 'In review', under_review: 'In review', action_needed: 'Action needed', filed: 'Filed' };
+const FC_STATUS_COLOR = { not_started: '#9aa7b8', in_progress: '#c9963a', review: '#2563eb', under_review: '#2563eb', action_needed: '#d94f4f', filed: '#2e9e6b' };
+function fcBarList(rows, fmtV) {
+  const max = Math.max(1, ...rows.map(r => r.value));
+  return rows.map(r => `<div style="padding:7px 0;border-bottom:1px solid #f0f0eb"><div style="display:flex;justify-content:space-between;gap:10px;font-size:13px"><span style="min-width:0;overflow-wrap:anywhere;color:${BIZ_C.ink};font-weight:600">${esc(r.name)}</span><span style="font-variant-numeric:tabular-nums;font-weight:700;color:${BIZ_C.ink}">${esc(fmtV(r.value))}</span></div>` +
+    `<div style="height:5px;background:#eef2f6;border-radius:3px;margin-top:6px"><div style="height:5px;width:${r.value > 0 ? Math.max(3, 100 * r.value / max) : 0}%;background:${r.color};border-radius:3px"></div></div></div>`).join('');
+}
+async function fcMount(container) {
+  const kpi = container.querySelector('#dash-kpi-row'); if (!kpi) return;
+  kpi.insertAdjacentHTML('afterend', '<div id="fc-wrap" style="margin:4px 0 22px"><div class="loading-block"><span class="spinner"></span> Loading the firm snapshot…</div></div>');
+  const Y = new Date().getFullYear(), today = bizTodayStr();
+  const q = async build => { try { return await bizFetchAll(build); } catch (_) { return []; } };
+  const [returns, invs] = await Promise.all([
+    q(() => sb.from('tax_returns').select('id,client_id,tax_year,status').order('id')),
+    q(() => sb.from('invoices').select('id,amount,status,due_date,paid_date').order('id'))
+  ]);
+  const host = document.getElementById('fc-wrap'); if (!host) return;
+  const known = new Set((STATE.clientRows || []).map(r => r.id));
+  const active = (STATE.clientRows || []).filter(r => (r.status || 'active') === 'active');
+
+  // 1. Clients by type
+  const nBiz = active.filter(r => (r.client_type || 'personal') === 'business').length, nInd = active.length - nBiz;
+  const typeList = [{ name: 'Individual', value: nInd, color: BIZ_C.cur }, { name: 'Business', value: nBiz, color: BIZ_C.expense }].filter(x => x.value > 0);
+  const cnt = n => String(n);
+  const clientsCard = bizCard('Active clients', `${active.length} in total`, typeList.length
+    ? `<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:center"><div style="flex:0 1 170px;min-width:140px">${bizDonut(typeList, 'Clients', cnt, 'Active clients by type')}</div><div style="flex:1 1 130px;min-width:0">${typeList.map(x => `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12.5px"><span style="width:10px;height:10px;border-radius:3px;background:${x.color};flex-shrink:0"></span><span style="flex:1;color:${BIZ_C.ink}">${x.name}</span><b style="font-variant-numeric:tabular-nums">${x.value}</b></div>`).join('')}</div></div>`
+    : bizEmpty('No active clients yet.'));
+
+  // 2. Tax returns by status (most recent tax year)
+  const rets = returns.filter(r => known.has(r.client_id));
+  const ty = rets.length ? Math.max(...rets.map(r => r.tax_year || 0)) : null;
+  const byStatus = {}; rets.filter(r => r.tax_year === ty).forEach(r => { const k = r.status === 'under_review' ? 'review' : (r.status || 'not_started'); byStatus[k] = (byStatus[k] || 0) + 1; });
+  const order = ['not_started', 'in_progress', 'review', 'action_needed', 'filed'];
+  const retRows = Object.keys(byStatus).sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99).map(k => ({ name: FC_STATUS[k] || k, value: byStatus[k], color: FC_STATUS_COLOR[k] || BIZ_C.prev }));
+  const retTotal = retRows.reduce((s, r) => s + r.value, 0), filed = byStatus.filed || 0;
+  const retCard = bizCard('Tax returns', ty ? `Tax year ${ty} · ${filed} of ${retTotal} filed` : '', retRows.length ? fcBarList(retRows, cnt) : bizEmpty('No tax returns yet.'));
+
+  // 3. Firm collections by month
+  const paid = invs.filter(i => i.paid_date && !['void'].includes(String(i.status || '').toLowerCase()));
+  const cur = bizMonthly(paid, 'paid_date', 'amount', Y), prev = bizMonthly(paid, 'paid_date', 'amount', Y - 1);
+  const totC = cur.reduce((s, v) => s + v, 0), totP = prev.reduce((s, v) => s + v, 0);
+  const chart = bizBars([{ name: String(Y - 1), color: BIZ_C.prev, values: prev }, { name: String(Y), color: BIZ_C.income, values: cur }], `Firm invoices collected by month, ${Y - 1} and ${Y}`);
+  const collCard = bizCard('Firm invoices collected', `Paid per month · ${Y}: <b style="color:${BIZ_C.ink}">${bizMoney(totC)}</b>${totP ? ` · ${Y - 1}: ${bizMoney(totP)}` : ''}`,
+    (totC + totP) > 0 ? bizLegend([{ name: String(Y - 1), color: BIZ_C.prev }, { name: String(Y), color: BIZ_C.income }]) + chart : bizEmpty('No firm invoices paid yet.'), true);
+
+  // 4. Unpaid firm invoices by age
+  const open = invs.filter(i => !i.paid_date && !['paid', 'void', 'draft'].includes(String(i.status || '').toLowerCase()));
+  const bucket = [{ name: 'Not due yet', value: 0, color: BIZ_C.income }, { name: '1–30 days late', value: 0, color: '#c9963a' }, { name: '31–60 days late', value: 0, color: BIZ_C.expense }, { name: 'Over 60 days late', value: 0, color: '#d94f4f' }];
+  open.forEach(i => {
+    const a = parseFloat(i.amount || 0), late = i.due_date ? bizDayDiff(today, i.due_date) : 0;
+    bucket[late <= 0 ? 0 : late <= 30 ? 1 : late <= 60 ? 2 : 3].value += a;
+  });
+  const openTotal = bucket.reduce((s, b) => s + b.value, 0);
+  const ageCard = bizCard('Unpaid firm invoices', open.length ? `${open.length} open · total <b style="color:${BIZ_C.ink}">${bizMoney(openTotal)}</b>` : '', open.length ? fcBarList(bucket, bizMoney) : bizEmpty('No unpaid firm invoices. 🎉'));
+
+  host.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="fd-sec" style="margin:0">Firm snapshot</span></div>` +
+    `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px">${clientsCard}${retCard}${ageCard}${collCard}</div>`;
+}
 
 // ── HOME ──
 async function renderBizHome(container) {
