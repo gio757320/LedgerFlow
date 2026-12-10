@@ -439,7 +439,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   body.staff-menu #sidenav { grid-column:1; grid-row:1 / 3; min-height:0; }
   body.staff-menu #topbar { grid-column:2; grid-row:1; height:64px; background: var(--bg); color: var(--heading); border-bottom:1px solid var(--border); padding:0 28px; }
   body.staff-menu #main-col { grid-column:2; grid-row:2; min-width:0; min-height:0; }
-  body.staff-menu #topbar-logo { display:none; }
+  body.staff-menu #topbar-logo { display:none !important; }
   body.staff-menu #topbar::before { content:'Firm Workspace'; font-size:22px; font-weight:800; letter-spacing:-.3px; color:var(--heading); }
   body.staff-menu #topbar-scope-wrap { margin-left:auto !important; }
   body.staff-menu #topbar-scope-wrap span { color: var(--heading) !important; font-size:14px !important; }
@@ -447,6 +447,26 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   body.staff-menu #topbar-right { margin-left:12px; }
   body.staff-menu #topbar-user, body.staff-menu #logout-btn { color: var(--heading); }
 }
+
+/* ── Home / Income Tracker / Bill Tracker ───────────────────── */
+.bh-sum { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:16px; margin-bottom:20px; }
+.bh-sum .stat-card { cursor:pointer; text-align:left; width:100%; }
+.bh-grid { display:grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap:20px; align-items:start; }
+.bh-col { display:flex; flex-direction:column; gap:20px; min-width:0; }
+.bh-card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:26px 18px 16px; position:relative; }
+.bh-chip { position:absolute; top:-11px; left:50%; transform:translateX(-50%); background:var(--chip-bg); color:var(--chip-fg); font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:3px 14px; border-radius:8px; border:1px solid var(--border); }
+.bh-items { display:flex; flex-wrap:wrap; justify-content:center; gap:10px 6px; }
+.bh-item { width:104px; text-align:center; padding:6px 4px; border-radius:12px; color:var(--text); font-size:12.5px; font-weight:600; line-height:1.25; }
+.bh-item:hover { background: rgba(46,158,107,.08); }
+.bh-ic { width:54px; height:54px; border-radius:16px; background:rgba(46,158,107,.12); display:flex; align-items:center; justify-content:center; font-size:26px; margin:0 auto 7px; position:relative; }
+.bh-badge { position:absolute; top:-6px; right:-8px; background:var(--red); color:#fff; border-radius:10px; font-size:10px; font-weight:700; padding:1px 6px; min-width:18px; }
+.bh-arrow { color:var(--muted); align-self:flex-start; margin-top:20px; font-size:18px; }
+.tk-chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+.tk-chip { padding:6px 14px; border-radius:20px; border:1.5px solid var(--border); background:var(--surface); color:var(--text); font-size:13px; font-weight:600; }
+.tk-chip.active { background:var(--green); border-color:var(--green); color:#fff; }
+.tk-num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+@media (max-width: 900px) { .bh-grid { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 600px) { .bh-sum { grid-template-columns: minmax(0,1fr); } }
 
 /* ── Print styles ────────────────────────────────────────────── */
 @media print {
@@ -581,7 +601,10 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 
       <!-- Business client menu (shown only to business clients; staff and partners use the sections below) -->
       <div class="nav-section" id="nav-biz-section" hidden>
+        <button class="nav-item" data-screen="bizhome"><span class="icon">🏡</span> Home</button>
         <button class="nav-item" data-screen="dashboard"><span class="icon">📊</span> Dashboard</button>
+        <button class="nav-item" data-screen="incometracker"><span class="icon">💵</span> Income Tracker</button>
+        <button class="nav-item" data-screen="billtracker"><span class="icon">🧾</span> Bill Tracker</button>
         <button class="nav-item" data-screen="bizbank"><span class="icon">🏦</span> Bank and Credit Cards</button>
         <button class="nav-item" data-screen="biztransactions"><span class="icon">🔁</span> Transactions</button>
         <button class="nav-item" data-screen="bizitems"><span class="icon">📦</span> Items and Inventory</button>
@@ -1426,7 +1449,7 @@ function showApp() {
   // Individual clients land on cp-home; others on dashboard
   const isIndividual = !STATE.isStaff && STATE.clientRow &&
     (STATE.clientRow.client_type || 'personal') !== 'business';
-  let landing = STATE.isMember ? (isIndividual ? 'cp-incometax' : 'tax') : (isIndividual ? 'cp-home' : 'dashboard');
+  let landing = STATE.isMember ? (isIndividual ? 'cp-incometax' : 'tax') : (isIndividual ? 'cp-home' : (STATE.isStaff ? 'dashboard' : 'bizhome'));
   if (STATE.isStaff) {
     // Staff: come back to the page they were on, together with the same scope
     try {
@@ -1483,8 +1506,10 @@ function buildStaffMenu() {
   const exp = $('nav-expenses-btn'); setLabel(exp, '💸', 'Expenses &ndash; Bills');
   setLabel($('nav-contacts-btn'), '👥', 'Customers'); setLabel($('nav-vendors-btn'), '🏪', 'Vendors');
   const emp = mk('bizemployees', '🧑‍💼', 'Employees', 'nav-s-employees'); emp.hidden = true;
+  const sHome = mk('bizhome', '🏡', 'Home', 'nav-s-home'), sInc = mk('incometracker', '💵', 'Income Tracker', 'nav-s-inctrack'), sBill = mk('billtracker', '🧾', 'Bill Tracker', 'nav-s-billtrack');
+  [sHome, sInc, sBill].forEach(n => { n.hidden = true; });
   setLabel($('nav-biztaxes-btn'), '🧮', 'Taxes');
-  [$('nav-client-overview-btn'), $('nav-client-docs-btn'), bank, sub, $('nav-accounts-btn'), $('nav-biztransactions-btn'), $('nav-journal-btn'), $('nav-items-btn'), inv, exp, $('nav-contacts-btn'), $('nav-vendors-btn'), emp, $('nav-biztaxes-btn')]
+  [$('nav-client-overview-btn'), $('nav-client-docs-btn'), sHome, sInc, sBill, bank, sub, $('nav-accounts-btn'), $('nav-biztransactions-btn'), $('nav-journal-btn'), $('nav-items-btn'), inv, exp, $('nav-contacts-btn'), $('nav-vendors-btn'), emp, $('nav-biztaxes-btn')]
     .forEach(n => ws.appendChild(n));
   [inv, exp, $('nav-accounts-btn'), $('nav-journal-btn'), $('nav-items-btn'), $('nav-contacts-btn'), $('nav-vendors-btn'), $('nav-biztaxes-btn'), $('nav-biztransactions-btn'), bank].forEach(n => { n.hidden = true; });
 
@@ -1691,6 +1716,15 @@ function renderScreen(screen) {
       break;
     case 'clienttypes':
       renderClientTypes(container);
+      break;
+    case 'bizhome':
+      renderBizHome(container);
+      break;
+    case 'incometracker':
+      renderIncomeTracker(container);
+      break;
+    case 'billtracker':
+      renderBillTracker(container);
       break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
@@ -5650,7 +5684,7 @@ function updateClientDropdown() {
   if (STATE.isStaff) {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
-    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn','nav-invoices-btn','nav-expenses-btn','nav-accounts-btn','nav-journal-btn','nav-s-employees'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
+    ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn','nav-invoices-btn','nav-expenses-btn','nav-accounts-btn','nav-journal-btn','nav-s-employees','nav-s-home','nav-s-inctrack','nav-s-billtrack'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
     const bs = document.getElementById('nav-bank-sub'); if (bs) bs.hidden = !show;
   }
 
@@ -5920,7 +5954,7 @@ function openExpenseModal(expense) {
   bd.innerHTML = `
     <div class="modal" role="dialog" style="max-width:520px">
       <div class="modal-header">
-        <h3>${isEdit ? '✏️ Edit Expense' : '🧾 Log Expense'}</h3>
+        <h3>${isEdit ? '✏️ Edit Expense' : (expense?.__newBill ? '🧾 Enter Bill' : '🧾 Log Expense')}</h3>
         <button class="modal-close" onclick="closeModal('exp-modal-backdrop')" aria-label="Close">×</button>
       </div>
       <div class="modal-body">
@@ -5975,6 +6009,10 @@ function openExpenseModal(expense) {
             <label for="exp-ref">Reference # <span style="font-weight:400;color:var(--muted)">(check #, last-4)</span></label>
             <input id="exp-ref" type="text" placeholder="Optional" value="${esc(expense?.reference||'')}">
           </div>
+        </div>
+        <div class="form-group">
+          <label for="exp-due">Bill due date <span style="font-weight:400;color:var(--muted)">(only if you have not paid it yet — it will show in the Bill Tracker)</span></label>
+          <input id="exp-due" type="date" value="${esc(expense?.due_date || (expense?.__newBill ? bizAddDays(30) : ''))}">
         </div>
         <div class="form-group">
           <label for="exp-notes">Notes</label>
@@ -6066,6 +6104,7 @@ async function saveExpense(clientId, expenseId) {
   const ref       = document.getElementById('exp-ref').value.trim() || null;
   const notes     = document.getElementById('exp-notes').value.trim() || null;
   const status    = document.getElementById('exp-status')?.value || 'pending';
+  const dueDate   = document.getElementById('exp-due')?.value || null;
 
   if (!date)     { errEl.textContent = 'Date is required.'; return; }
   if (!merchant) { errEl.textContent = 'Merchant name is required.'; return; }
@@ -6111,7 +6150,7 @@ async function saveExpense(clientId, expenseId) {
   const payload = {
     client_id: clientId, expense_date: date, merchant, amount,
     account_id: accountId, category, payment_method: method,
-    reference: ref, notes, status, vendor_id: vendorId,
+    reference: ref, notes, status, vendor_id: vendorId, due_date: dueDate,
     entered_by_role: STATE.isStaff ? 'staff' : 'client'
   };
   if (receiptUrl) payload.receipt_url = receiptUrl;
@@ -6183,7 +6222,242 @@ async function saveExpense(clientId, expenseId) {
   }
 
   closeModal('exp-modal-backdrop');
-  renderExpenses(document.getElementById('screen-container'));
+  bizAfterSave(renderExpenses);
+}
+
+// ════════════════════════════════════════════════════════════
+//  HOME · INCOME TRACKER · BILL TRACKER (Dec 10 2026)
+//  A bill is an expense with a due date (migration 0033); unpaid until paid_at is set.
+// ════════════════════════════════════════════════════════════
+function bizCid() { return STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id; }
+function bizTodayStr() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function bizAddDays(n) { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function bizDayDiff(a, b) { return Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000); }
+function bizNavVisible(screen) { return [...document.querySelectorAll(`#sidenav [data-screen="${screen}"]`)].some(b => !b.hidden && !b.closest('[hidden]')); }
+function bizAfterSave(fallback) {
+  const cs = STATE.currentScreen;
+  if (['bizhome', 'incometracker', 'billtracker'].includes(cs)) renderScreen(cs);
+  else fallback(document.getElementById('screen-container'));
+}
+function bizClientTitleName() { return STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || ''); }
+async function bizLoadExpenseAccounts(cid) {
+  const { data } = await sb.from('accounts').select('id,account_number,name,type').eq('client_id', cid).eq('type', 'Expense').eq('is_active', true).order('account_number');
+  window._expenseAccounts = data || [];
+}
+window.bizOpenBill = async function () {
+  const cid = bizCid(); if (!cid) return;
+  bizLoadPeople(cid);
+  await bizLoadExpenseAccounts(cid);
+  openExpenseModal({ __newBill: true });
+};
+window.bizNewInvoice = function () {
+  const cid = bizCid(); if (!cid) return;
+  bizLoadPeople(cid); bizLoadItems(cid); bizLoadTaxLocs(cid);
+  openClientNewInvoiceModal();
+};
+window.bizEditBill = async function (id) {
+  const row = (window._btRows || []).find(r => r.id === id); if (!row) return;
+  const cid = bizCid(); bizLoadPeople(cid);
+  await bizLoadExpenseAccounts(cid);
+  openExpenseModal({ ...row, receipt_url: null });
+};
+window.bizBillPaid = async function (id, paid) {
+  const { error } = await sb.rpc('mark_bill_paid', { p_expense: id, p_paid: !!paid });
+  if (error) { showToast('Could not update the bill: ' + error.message, 'red'); return; }
+  showToast(paid ? 'Bill marked paid.' : 'Bill marked unpaid again.');
+  renderBillTracker(document.getElementById('screen-container'));
+};
+
+// ── Money numbers used by Home and the trackers ──
+async function bizLoadMoney(cid) {
+  const today = bizTodayStr();
+  const out = { owed: 0, owedN: 0, owedOverN: 0, owe: 0, oweN: 0, oweOverN: 0 };
+  try {
+    const [invs, bills] = await Promise.all([
+      bizFetchAll(() => sb.from('client_invoices').select('id,total,due_date,status').eq('client_id', cid).eq('status', 'sent').order('id')),
+      bizFetchAll(() => sb.from('expenses').select('id,amount,due_date').eq('client_id', cid).not('due_date', 'is', null).is('paid_at', null).order('id'))
+    ]);
+    invs.forEach(i => { out.owed += Number(i.total) || 0; out.owedN++; if (i.due_date && i.due_date < today) out.owedOverN++; });
+    bills.forEach(b => { out.owe += Number(b.amount) || 0; out.oweN++; if (b.due_date && b.due_date < today) out.oweOverN++; });
+  } catch (_) {}
+  return out;
+}
+
+// ── HOME ──
+async function renderBizHome(container) {
+  const cid = bizCid();
+  const name = bizClientTitleName();
+  if (!cid) { container.innerHTML = pageShell('Home', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>'); return; }
+  const G = [
+    { col: 0, title: 'Vendors', flow: true, items: [
+      { ic: '🧾', l: 'Enter Bills', act: 'bizOpenBill()', need: 'billtracker' },
+      { ic: '💸', l: 'Pay Bills', scr: 'billtracker', badge: 'bh-badge-bills' },
+      { ic: '🏪', l: 'Vendors', scr: 'bizvendors' }] },
+    { col: 0, title: 'Customers', flow: true, items: [
+      { ic: '📄', l: 'Create Invoice', act: 'bizNewInvoice()', need: 'invoices' },
+      { ic: '💵', l: 'Receive Payments', scr: 'incometracker', badge: 'bh-badge-invs' },
+      { ic: '👥', l: 'Customers', scr: 'contacts' },
+      { ic: '📦', l: 'Items & Services', scr: 'bizitems' }] },
+    { col: 0, title: 'Employees', items: [
+      { ic: '🧑‍💼', l: 'Employees', scr: 'bizemployees' },
+      { ic: '💼', l: 'Payroll', scr: 'payroll' }] },
+    { col: 1, title: 'Company', items: [
+      { ic: '📒', l: 'Chart of Accounts', scr: 'accounts' },
+      { ic: '🔁', l: 'Transactions', scr: 'biztransactions' },
+      { ic: '📋', l: 'Journal Entries', scr: 'journal' },
+      { ic: '🧮', l: 'Sales Tax', scr: 'biztaxes' },
+      { ic: '📈', l: 'Reports', scr: 'reports' }] },
+    { col: 1, title: 'Banking', items: [
+      { ic: '🏦', l: 'Bank and Credit Cards', scr: 'bizbank' },
+      { ic: '⬆️', l: 'Bank Statement Import', scr: 'bizbank-bank' },
+      { ic: '💳', l: 'Credit Card Import', scr: 'bizbank-card' },
+      { ic: '✅', l: 'Reconcile', scr: 'reconcile' }] }
+  ];
+  const tile = it => `<button class="bh-item" onclick="${it.act ? it.act : `navigateTo('${it.scr}')`}"><div class="bh-ic">${it.ic}${it.badge ? `<span class="bh-badge" id="${it.badge}" hidden></span>` : ''}</div>${esc(it.l)}</button>`;
+  const card = g => {
+    const items = g.items.filter(it => bizNavVisible(it.need || it.scr));
+    if (!items.length) return '';
+    const inner = items.map((it, i) => (i && g.flow ? '<span class="bh-arrow">→</span>' : '') + tile(it)).join('');
+    return `<div class="bh-card"><div class="bh-chip">${esc(g.title)}</div><div class="bh-items">${inner}</div></div>`;
+  };
+  const cols = [0, 1].map(c => `<div class="bh-col">${G.filter(g => g.col === c).map(card).join('')}</div>`).join('');
+  container.innerHTML = pageShell('Home', name, '', `
+    <div class="bh-sum">
+      <button class="stat-card stat-green" onclick="navigateTo('incometracker')"><div class="stat-label">Owed to you</div><div class="stat-val" id="bh-owed">…</div><div class="stat-sub" id="bh-owed-sub">&nbsp;</div></button>
+      <button class="stat-card stat-gold" onclick="navigateTo('billtracker')"><div class="stat-label">Bills to pay</div><div class="stat-val" id="bh-owe">…</div><div class="stat-sub" id="bh-owe-sub">&nbsp;</div></button>
+    </div>
+    <div class="bh-grid">${cols}</div>`);
+  const m = await bizLoadMoney(cid);
+  const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+  set('bh-owed', fmt(m.owed)); set('bh-owe', fmt(m.owe));
+  set('bh-owed-sub', `${m.owedN} open invoice${m.owedN === 1 ? '' : 's'}${m.owedOverN ? ` · ${m.owedOverN} overdue` : ''}`);
+  set('bh-owe-sub', `${m.oweN} unpaid bill${m.oweN === 1 ? '' : 's'}${m.oweOverN ? ` · ${m.oweOverN} overdue` : ''}`);
+  const badge = (id, n) => { const el = document.getElementById(id); if (el && n) { el.textContent = n; el.hidden = false; } };
+  badge('bh-badge-bills', m.oweOverN); badge('bh-badge-invs', m.owedOverN);
+}
+
+// ── shared bits for the two trackers ──
+function bizChips(prefix, current, list) {
+  return `<div class="tk-chips">${list.map(([k, l, n]) => `<button class="tk-chip${k === current ? ' active' : ''}" onclick="bizTrackSet('${prefix}','${k}')">${esc(l)}${n !== undefined ? ` (${n})` : ''}</button>`).join('')}</div>`;
+}
+window.bizTrackSet = function (prefix, key) {
+  if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else { window._btFilter = key; drawBillTracker(); }
+};
+function bizWhen(due, today) {
+  if (!due) return '';
+  const d = bizDayDiff(due, today);
+  if (d < 0) return `${-d} day${d === -1 ? '' : 's'} late`;
+  if (d === 0) return 'due today';
+  return `due in ${d} day${d === 1 ? '' : 's'}`;
+}
+
+// ── INCOME TRACKER (invoices) ──
+async function renderIncomeTracker(container) {
+  const cid = bizCid();
+  const name = bizClientTitleName();
+  if (!cid) { container.innerHTML = pageShell('Income Tracker', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>'); return; }
+  bizLoadPeople(cid); bizLoadItems(cid); bizLoadTaxLocs(cid);
+  const actions = `<button class="btn btn-secondary" onclick="bizNewInvoice()">+ New Invoice</button>`;
+  container.innerHTML = pageShell('Income Tracker', name, actions, '<div class="loading-block"><span class="spinner"></span> Loading invoices…</div>');
+  try {
+    window._itRows = await bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,customer_name,total,issue_date,due_date,status,paid_at').eq('client_id', cid).order('id'));
+  } catch (e) {
+    container.innerHTML = pageShell('Income Tracker', name, actions, `<div class="alert alert-red" style="margin:28px">${esc(e.message || String(e))}</div>`); return;
+  }
+  window._itFilter = window._itFilter || 'unpaid';
+  drawIncomeTracker();
+}
+function bizInvState(i, today) {
+  if (i.status === 'paid') return 'paid';
+  if (i.status === 'void') return 'void';
+  if (i.status === 'draft') return 'draft';
+  return (i.due_date && i.due_date < today) ? 'overdue' : 'open';
+}
+function drawIncomeTracker() {
+  const container = document.getElementById('screen-container');
+  const name = bizClientTitleName();
+  const today = bizTodayStr(), ago30 = bizAddDays(-30);
+  const rows = (window._itRows || []).map(i => ({ ...i, st: bizInvState(i, today) })).filter(i => i.st !== 'void');
+  const sum = f => rows.filter(f).reduce((s, i) => s + (Number(i.total) || 0), 0);
+  const cnt = f => rows.filter(f).length;
+  const open = i => i.st === 'open', over = i => i.st === 'overdue', paid30 = i => i.st === 'paid' && (i.paid_at || '').slice(0, 10) >= ago30, draft = i => i.st === 'draft';
+  const f = window._itFilter || 'unpaid';
+  const pick = { unpaid: i => open(i) || over(i), overdue: over, paid: i => i.st === 'paid', draft: draft, all: () => true }[f] || (() => true);
+  let list = rows.filter(pick);
+  list.sort((a, b) => f === 'paid' ? String(b.paid_at || '').localeCompare(String(a.paid_at || '')) : String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
+  const badge = i => {
+    if (i.st === 'paid') return `<span class="badge badge-green">Paid${i.paid_at ? ' ' + esc(fmtDate(i.paid_at.slice(0, 10))) : ''}</span>`;
+    if (i.st === 'draft') return `<span class="badge badge-grey">Draft</span>`;
+    if (i.st === 'overdue') return `<span class="badge badge-red">${esc(bizWhen(i.due_date, today))}</span>`;
+    return `<span class="badge badge-gold">${i.due_date ? esc(bizWhen(i.due_date, today)) : 'No due date'}</span>`;
+  };
+  const body = `
+    <div id="dash-kpi-row" style="margin-bottom:20px">
+      <div class="stat-card stat-gold"><div class="stat-label">Open</div><div class="stat-val">${fmt(sum(open))}</div><div class="stat-sub">${cnt(open)} invoice${cnt(open) === 1 ? '' : 's'} not yet due</div></div>
+      <div class="stat-card stat-red"><div class="stat-label">Overdue</div><div class="stat-val">${fmt(sum(over))}</div><div class="stat-sub">${cnt(over)} invoice${cnt(over) === 1 ? '' : 's'} past due</div></div>
+      <div class="stat-card stat-green"><div class="stat-label">Paid, last 30 days</div><div class="stat-val">${fmt(sum(paid30))}</div><div class="stat-sub">${cnt(paid30)} invoice${cnt(paid30) === 1 ? '' : 's'}</div></div>
+      <div class="stat-card stat-blue"><div class="stat-label">Drafts</div><div class="stat-val">${cnt(draft)}</div><div class="stat-sub">not sent yet</div></div>
+    </div>
+    ${bizChips('it', f, [['unpaid', 'Unpaid', cnt(i => open(i) || over(i))], ['overdue', 'Overdue', cnt(over)], ['paid', 'Paid', cnt(i => i.st === 'paid')], ['draft', 'Drafts', cnt(draft)], ['all', 'All', rows.length]])}
+    <div class="card">${list.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Invoice #</th><th>Issued</th><th>Due</th><th>Status</th><th class="tk-num">Amount</th></tr></thead>
+      <tbody>${list.map(i => `<tr style="cursor:pointer" onclick="navigateTo('invoices')">
+        <td style="font-weight:600">${esc(i.customer_name || '—')}</td><td>${esc(i.invoice_number || '—')}</td>
+        <td>${esc(fmtDate(i.issue_date))}</td><td>${esc(fmtDate(i.due_date))}</td><td>${badge(i)}</td>
+        <td class="tk-num">${fmt(i.total)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty"><div class="empty-icon">💵</div><div>${f === 'unpaid' ? 'No unpaid invoices. Nice work.' : 'Nothing here yet.'}</div></div>`}</div>
+    <div style="font-size:12px;color:var(--muted)">Click a row to open Sales (Invoices), where you can change an invoice or mark it paid.</div>`;
+  container.innerHTML = pageShell('Income Tracker', name, `<button class="btn btn-secondary" onclick="bizNewInvoice()">+ New Invoice</button>`, body);
+}
+
+// ── BILL TRACKER (expenses that have a due date) ──
+async function renderBillTracker(container) {
+  const cid = bizCid();
+  const name = bizClientTitleName();
+  if (!cid) { container.innerHTML = pageShell('Bill Tracker', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>'); return; }
+  const actions = `<button class="btn btn-secondary" onclick="bizOpenBill()">+ Enter Bill</button>`;
+  container.innerHTML = pageShell('Bill Tracker', name, actions, '<div class="loading-block"><span class="spinner"></span> Loading bills…</div>');
+  try {
+    window._btRows = await bizFetchAll(() => sb.from('expenses').select('*').eq('client_id', cid).not('due_date', 'is', null).order('id'));
+  } catch (e) {
+    container.innerHTML = pageShell('Bill Tracker', name, actions, `<div class="alert alert-red" style="margin:28px">${esc(e.message || String(e))}</div>`); return;
+  }
+  window._btFilter = window._btFilter || 'unpaid';
+  drawBillTracker();
+}
+function drawBillTracker() {
+  const container = document.getElementById('screen-container');
+  const name = bizClientTitleName();
+  const today = bizTodayStr(), ago30 = bizAddDays(-30), in7 = bizAddDays(7);
+  const rows = (window._btRows || []).map(b => ({ ...b, st: b.paid_at ? 'paid' : (b.due_date < today ? 'overdue' : 'open') }));
+  const sum = f => rows.filter(f).reduce((s, b) => s + (Number(b.amount) || 0), 0);
+  const cnt = f => rows.filter(f).length;
+  const unpaid = b => b.st !== 'paid', over = b => b.st === 'overdue', soon = b => b.st === 'open' && b.due_date <= in7, paid30 = b => b.st === 'paid' && (b.paid_at || '').slice(0, 10) >= ago30;
+  const f = window._btFilter || 'unpaid';
+  const pick = { unpaid: unpaid, overdue: over, paid: b => b.st === 'paid', all: () => true }[f] || (() => true);
+  const list = rows.filter(pick);
+  list.sort((a, b) => f === 'paid' ? String(b.paid_at || '').localeCompare(String(a.paid_at || '')) : String(a.due_date).localeCompare(String(b.due_date)));
+  const badge = b => b.st === 'paid' ? `<span class="badge badge-green">Paid ${esc(fmtDate(String(b.paid_at).slice(0, 10)))}</span>`
+    : b.st === 'overdue' ? `<span class="badge badge-red">${esc(bizWhen(b.due_date, today))}</span>` : `<span class="badge badge-gold">${esc(bizWhen(b.due_date, today))}</span>`;
+  const act = b => b.st === 'paid'
+    ? `<button class="btn btn-sm btn-outline" onclick="event.stopPropagation();bizBillPaid('${esc(b.id)}',false)">Undo</button>`
+    : `<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();bizBillPaid('${esc(b.id)}',true)">Mark paid</button>`;
+  const body = `
+    <div id="dash-kpi-row" style="margin-bottom:20px">
+      <div class="stat-card stat-gold"><div class="stat-label">To pay</div><div class="stat-val">${fmt(sum(unpaid))}</div><div class="stat-sub">${cnt(unpaid)} unpaid bill${cnt(unpaid) === 1 ? '' : 's'}</div></div>
+      <div class="stat-card stat-red"><div class="stat-label">Overdue</div><div class="stat-val">${fmt(sum(over))}</div><div class="stat-sub">${cnt(over)} bill${cnt(over) === 1 ? '' : 's'} past due</div></div>
+      <div class="stat-card stat-blue"><div class="stat-label">Due in 7 days</div><div class="stat-val">${fmt(sum(soon))}</div><div class="stat-sub">${cnt(soon)} bill${cnt(soon) === 1 ? '' : 's'}</div></div>
+      <div class="stat-card stat-green"><div class="stat-label">Paid, last 30 days</div><div class="stat-val">${fmt(sum(paid30))}</div><div class="stat-sub">${cnt(paid30)} bill${cnt(paid30) === 1 ? '' : 's'}</div></div>
+    </div>
+    ${bizChips('bt', f, [['unpaid', 'Unpaid', cnt(unpaid)], ['overdue', 'Overdue', cnt(over)], ['paid', 'Paid', cnt(b => b.st === 'paid')], ['all', 'All', rows.length]])}
+    <div class="card">${list.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Vendor</th><th>Bill date</th><th>Due</th><th>Status</th><th class="tk-num">Amount</th><th></th></tr></thead>
+      <tbody>${list.map(b => `<tr ${STATE.isStaff ? `style="cursor:pointer" onclick="bizEditBill('${esc(b.id)}')"` : ''}>
+        <td style="font-weight:600">${esc(b.merchant || '—')}</td><td>${esc(fmtDate(b.expense_date))}</td><td>${esc(fmtDate(b.due_date))}</td><td>${badge(b)}</td>
+        <td class="tk-num">${fmt(b.amount)}</td><td class="tk-num">${act(b)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty"><div class="empty-icon">🧾</div><div>${f === 'unpaid' ? 'No unpaid bills. Use “+ Enter Bill” when a bill comes in.' : 'Nothing here yet.'}</div></div>`}</div>
+    <div style="font-size:12px;color:var(--muted)">A bill is an expense with a due date. “Mark paid” only updates this list; it does not post anything to the books.</div>`;
+  container.innerHTML = pageShell('Bill Tracker', name, `<button class="btn btn-secondary" onclick="bizOpenBill()">+ Enter Bill</button>`, body);
 }
 
 // ════════════════════════════════════════════════════════════
@@ -8327,7 +8601,7 @@ window.saveCIInvoice = async function(existingId) {
   if (STATE.isStaff) {
     renderAdminInvoices(document.getElementById('screen-container'));
   } else {
-    renderClientInvoices(document.getElementById('screen-container'));
+    bizAfterSave(renderClientInvoices);
   }
 };
 
