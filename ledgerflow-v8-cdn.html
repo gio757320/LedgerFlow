@@ -87,7 +87,7 @@ input, select, textarea { font-family: inherit; font-size: 14px; }
   display: flex; align-items: center; justify-content: center;
   font-family: 'DM Serif Display', serif; color: #fff; font-size: 22px;
 }
-.login-logo-name { font-weight: 700; font-size: 20px; color: var(--text); }
+.login-logo-name { font-weight: 700; font-size: 24px; letter-spacing: -.2px; color: #0b1b3f; line-height: 1.05; }
 .login-logo-name span { color: var(--green); }
 .login-h { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
 .login-sub { color: var(--muted); margin-bottom: 28px; font-size: 13px; }
@@ -119,7 +119,7 @@ input, select, textarea { font-family: inherit; font-size: 14px; }
   gap: 12px; flex-shrink: 0; z-index: 100;
 }
 #topbar-logo { font-family: 'DM Serif Display', serif; font-size: 20px; letter-spacing: -.3px; }
-#topbar-logo span { color: var(--gold); }
+
 #topbar-client-badge {
   background: rgba(255,255,255,.12); border-radius: 20px;
   padding: 3px 12px; font-size: 12px; font-weight: 500;
@@ -483,10 +483,10 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 <div id="login-screen">
   <div class="login-card">
     <div class="login-logo">
-      <div class="login-logo-mark">M</div>
+      <svg class="lf-bars" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="20" width="7" height="12" rx="1.5" fill="#4caf50"/><rect x="13" y="12" width="7" height="20" rx="1.5" fill="#4caf50"/><rect x="24" y="3" width="7" height="29" rx="1.5" fill="#4caf50"/></svg>
       <div>
-        <div class="login-logo-name">Ledger<span>Flow</span></div>
-        <div style="font-size:11px;color:var(--muted);margin-top:1px;">Manrique &amp; Associates LLC</div>
+        <div class="login-logo-name">Ledger Flow</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:1px;">by Manrique &amp; Associates</div>
       </div>
     </div>
     <div class="login-h">Sign in to your account</div>
@@ -551,7 +551,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   <!-- Top bar -->
   <div id="topbar">
     <button id="menu-btn" aria-label="Menu">☰</button>
-    <div id="topbar-logo">Ledger<span>Flow</span></div>
+    <div id="topbar-logo" style="display:flex;align-items:center;gap:8px"><svg class="lf-bars" width="22" height="22" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="20" width="7" height="12" rx="1.5" fill="#4caf50"/><rect x="13" y="12" width="7" height="20" rx="1.5" fill="#4caf50"/><rect x="24" y="3" width="7" height="29" rx="1.5" fill="#4caf50"/></svg><span style="color:#fff;font-weight:700;font-size:16px;white-space:nowrap;font-family:Inter,system-ui,sans-serif">Ledger Flow</span></div>
     <div id="client-portal-banner" hidden style="font-size:12px;font-weight:600;color:var(--gold);background:rgba(201,150,58,.12);border:1px solid rgba(201,150,58,.3);border-radius:6px;padding:3px 10px;letter-spacing:.03em;">CLIENT PORTAL</div>
     <!-- Scope selector (staff only) — shown in topbar -->
     <div id="topbar-scope-wrap" hidden style="display:flex;align-items:center;gap:8px;margin-left:12px">
