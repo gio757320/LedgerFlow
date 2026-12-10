@@ -465,6 +465,12 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 .tk-chip { padding:6px 14px; border-radius:20px; border:1.5px solid var(--border); background:var(--surface); color:var(--text); font-size:13px; font-weight:600; }
 .tk-chip.active { background:var(--green); border-color:var(--green); color:#fff; }
 .tk-num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.fd-cards { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:16px; margin-bottom:18px; }
+.fd-cards .stat-card { cursor:pointer; text-align:left; width:100%; }
+.fd-cards .stat-card.active { box-shadow: 0 0 0 2px var(--green); }
+.fd-sec { font-size:18px; font-weight:800; color:var(--heading); margin:6px 0 12px; }
+.fd-over { color: var(--red); font-weight:700; }
+@media (max-width: 700px) { .fd-cards { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 900px) { .bh-grid { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 600px) { .bh-sum { grid-template-columns: minmax(0,1fr); } }
 
@@ -2025,6 +2031,7 @@ async function renderDashboard(container) {
 
   // Load counts — filter by selected client when one is chosen
   const cid = STATE.selectedClientId;
+  if (!cid) fdMount(container);
 
   // Show RouteWorth tile/quicklink only when the selected client has the service
   const selClientRow = cid ? (STATE.clientRows || []).find(r => r.id === cid) : null;
@@ -6283,6 +6290,81 @@ async function bizLoadMoney(cid) {
   return out;
 }
 
+// ── FIRM DASHBOARD: what needs attention across all clients (no client selected) ──
+function fdPeriod() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; }
+function fdPeriodLabel() { return new Date(fdPeriod() + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); }
+function fdMount(container) {
+  const main = container.querySelector('#main'); if (!main) return;
+  const t = container.querySelector('.page-title'); if (t) t.textContent = 'Firm Dashboard';
+  main.insertAdjacentHTML('afterbegin', '<div id="fd-wrap"><div class="loading-block"><span class="spinner"></span> Loading the work queue…</div></div>');
+  window._fd = window._fd || { tab: 'close', rows: null };
+  fdLoad();
+}
+async function fdLoad() {
+  const today = bizTodayStr(), in7 = bizAddDays(7), period = fdPeriod();
+  const known = id => (STATE.clientRows || []).some(r => r.id === id);
+  const q = async build => { try { return await bizFetchAll(build); } catch (_) { return []; } };
+  const [letters, checklist, docs, returns, exps, msgs, tasks, queue] = await Promise.all([
+    q(() => sb.from('engagement_letters').select('client_id,tax_year').eq('status', 'sent').order('id')),
+    q(() => sb.from('client_checklist_items').select('client_id').eq('status', 'open').order('id')),
+    q(() => sb.from('client_documents').select('client_id').eq('reviewed', false).order('id')),
+    q(() => sb.from('tax_returns').select('client_id,form,tax_year').eq('status', 'review').order('id')),
+    q(() => sb.from('expenses').select('client_id').eq('status', 'pending').eq('entered_by_role', 'client').order('id')),
+    q(() => sb.from('client_messages').select('client_id').eq('read_by_staff', false).eq('sender_role', 'client').order('id')),
+    q(() => sb.from('client_tasks').select('client_id,title,due_date').eq('completed', false).not('due_date', 'is', null).order('id')),
+    sb.rpc('firm_close_queue', { p_period: period }).then(r => r.data || [], () => [])
+  ]);
+  const group = arr => { const m = {}; arr.forEach(r => { m[r.client_id] = (m[r.client_id] || 0) + 1; }); return Object.entries(m); };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const wait = [], review = [], due = [], close = [];
+  letters.filter(r => known(r.client_id)).forEach(r => wait.push({ cid: r.client_id, item: 'Engagement letter not signed', detail: `${r.tax_year} letter sent to the client`, scr: 'client-overview' }));
+  group(checklist).filter(([c]) => known(c)).forEach(([c, n]) => wait.push({ cid: c, item: 'Documents requested', detail: `${plural(n, 'item')} still open`, scr: 'client-overview' }));
+  group(docs).filter(([c]) => known(c)).forEach(([c, n]) => review.push({ cid: c, item: 'Documents to review', detail: `${plural(n, 'uploaded file')}`, scr: 'client-documents' }));
+  returns.filter(r => known(r.client_id)).forEach(r => review.push({ cid: r.client_id, item: 'Tax return ready for review', detail: `${r.form || 'Return'} ${r.tax_year || ''}`.trim(), scr: 'tax' }));
+  group(exps).filter(([c]) => known(c)).forEach(([c, n]) => review.push({ cid: c, item: 'Expenses to review', detail: `${plural(n, 'expense')} entered by the client`, scr: 'expenses' }));
+  group(msgs).filter(([c]) => known(c)).forEach(([c, n]) => review.push({ cid: c, item: 'Unread messages', detail: plural(n, 'message'), scr: 'messages' }));
+  tasks.filter(t => known(t.client_id) && t.due_date <= in7).sort((a, b) => a.due_date.localeCompare(b.due_date))
+    .forEach(t => due.push({ cid: t.client_id, item: t.title || 'Task', detail: t.due_date < today ? 'Overdue task' : 'Task', due: t.due_date, scr: 'client-overview' }));
+  const scrFor = st => st === 'Waiting for statements' || st === 'Review transactions' ? 'bizbank' : st === 'Reconcile accounts' ? 'reconcile' : 'client-overview';
+  (queue || []).forEach(r => close.push({ cid: r.client_id, item: r.step, detail: r.detail, due: r.due_date, scr: scrFor(r.step), canClose: r.step === 'Final review' }));
+  window._fd = { tab: (window._fd && window._fd.tab) || 'close', rows: { close, wait, review, due }, today };
+  fdDraw();
+}
+function fdDraw() {
+  const wrap = document.getElementById('fd-wrap'); if (!wrap || !window._fd || !window._fd.rows) return;
+  const { rows, tab, today } = window._fd;
+  const names = Object.fromEntries((STATE.clientRows || []).map(r => [r.id, r.full_name]));
+  const overdue = rows.due.filter(r => r.due < today).length;
+  const nClients = a => new Set(a.map(r => r.cid)).size;
+  const card = (k, cls, label, n, sub) => `<button class="stat-card ${cls}${tab === k ? ' active' : ''}" onclick="bizTrackSet('fd','${k}')"><div class="stat-label">${label}</div><div class="stat-val">${n}</div><div class="stat-sub">${sub}</div></button>`;
+  const titles = { close: `Month-end close queue · ${fdPeriodLabel()}`, wait: 'Waiting on clients', review: 'Ready for review', due: 'Due this week' };
+  const list = rows[tab] || [];
+  const empty = { close: 'No months waiting to be closed. Nice work.', wait: 'Nothing is waiting on a client.', review: 'Nothing is waiting for your review.', due: 'No tasks due in the next 7 days.' }[tab];
+  const dueCell = r => r.due ? `<span class="${r.due < today ? 'fd-over' : ''}">${esc(fmtDate(r.due))}${r.due < today ? ' · overdue' : ''}</span>` : '—';
+  const act = r => `<button class="btn btn-sm btn-outline" onclick="fdOpen('${esc(r.cid)}','${r.scr}')">Open</button>` + (r.canClose ? ` <button class="btn btn-sm btn-primary" onclick="fdClose('${esc(r.cid)}')">Mark closed</button>` : '');
+  wrap.innerHTML = `
+    <div class="fd-cards">
+      ${card('wait', 'stat-gold', 'Waiting on clients', rows.wait.length, `${nClients(rows.wait)} client${nClients(rows.wait) === 1 ? '' : 's'}`)}
+      ${card('review', 'stat-green', 'Ready for review', rows.review.length, `${nClients(rows.review)} client${nClients(rows.review) === 1 ? '' : 's'}`)}
+      ${card('due', 'stat-blue', 'Due this week', rows.due.length, overdue ? `${overdue} overdue` : 'next 7 days')}
+    </div>
+    ${bizChips('fd', tab, [['close', 'Month-end close', rows.close.length], ['wait', 'Waiting on clients', rows.wait.length], ['review', 'Ready for review', rows.review.length], ['due', 'Due this week', rows.due.length]])}
+    <div class="fd-sec">${esc(titles[tab])}</div>
+    <div class="card">${list.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Client</th><th>${tab === 'close' ? 'Next step' : 'What'}</th><th>Details</th><th>Due</th><th></th></tr></thead>
+      <tbody>${list.map(r => `<tr><td style="font-weight:700">${esc(names[r.cid] || 'Client')}</td><td>${esc(r.item)}</td><td>${esc(r.detail || '')}</td><td>${dueCell(r)}</td><td class="tk-num">${act(r)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty"><div class="empty-icon">✅</div><div>${empty}</div></div>`}</div>
+    ${tab === 'close' ? `<div style="font-size:12px;color:var(--muted);margin-bottom:20px">Shows active business bookkeeping clients for last month, with the suggested next step: statements → review → reconcile → final review. Due on the 10th of the following month.</div>` : '<div style="margin-bottom:20px"></div>'}
+    <div class="fd-sec">Firm overview</div>`;
+}
+window.fdOpen = function (cid, scr) { selectClientAndNavigate(cid, scr); };
+window.fdClose = async function (cid) {
+  const { error } = await sb.rpc('close_month', { p_client: cid, p_period: fdPeriod() });
+  if (error) { showToast('Could not close the month: ' + error.message, 'red'); return; }
+  showToast('Month marked closed.');
+  fdLoad();
+};
+
 // ── HOME ──
 async function renderBizHome(container) {
   const cid = bizCid();
@@ -6341,7 +6423,7 @@ function bizChips(prefix, current, list) {
   return `<div class="tk-chips">${list.map(([k, l, n]) => `<button class="tk-chip${k === current ? ' active' : ''}" onclick="bizTrackSet('${prefix}','${k}')">${esc(l)}${n !== undefined ? ` (${n})` : ''}</button>`).join('')}</div>`;
 }
 window.bizTrackSet = function (prefix, key) {
-  if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else { window._btFilter = key; drawBillTracker(); }
+  if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else if (prefix === 'fd') { window._fd.tab = key; fdDraw(); } else { window._btFilter = key; drawBillTracker(); }
 };
 function bizWhen(due, today) {
   if (!due) return '';
