@@ -411,6 +411,8 @@ body.staff-menu .nav-label { color: rgba(255,255,255,.5); padding: 0 26px 6px; }
 body.staff-menu .nav-item { color:#e6ecfa; margin:2px 12px; width:calc(100% - 24px); border-left:0; border-radius:10px; padding:11px 14px; font-size:14px; }
 body.staff-menu .nav-item:hover { background: rgba(255,255,255,.08); }
 body.staff-menu .nav-item.active { background: var(--green); color:#fff; font-weight:600; border-left:0; }
+body.staff-menu .nav-item.nav-has-sub::after { content:'▸'; float:right; opacity:.7; transition:transform .15s; }
+body.staff-menu .nav-item.nav-has-sub.nav-open::after { transform:rotate(90deg); }
 body.staff-menu .nav-item.nav-sub { padding-left:34px; font-size:13px; }
 body.staff-menu .nav-divider { background: rgba(255,255,255,.12); }
 body.staff-menu #nav-routeworth-section { border-top-color: rgba(255,255,255,.12); }
@@ -1477,6 +1479,15 @@ function showApp() {
 //  STAFF MENU (Dec 9 2026): Main · selected client · Firm Work · Firm Settings
 //  Re-uses the existing buttons (so badges and show/hide rules keep working) and only runs for staff.
 // ════════════════════════════════════════════════════════════
+function bankSubSync() {
+  const bs = document.getElementById('nav-bank-sub'), bb = document.getElementById('nav-bizbank-btn');
+  if (!bs) return;
+  const subScreens = ['bizbank-bank', 'bizbank-card', 'reconcile', 'bankimport'];
+  const onSub = Array.from(bs.querySelectorAll('[data-screen]')).some(b => b.dataset.screen === STATE.currentScreen) || subScreens.includes(STATE.currentScreen);
+  const bizShown = !!bb && !bb.hidden;
+  bs.hidden = !(bizShown && (STATE.bankOpen || onSub));
+  if (bb) bb.classList.toggle('nav-open', !bs.hidden);
+}
 function buildStaffMenu() {
   if (window._staffMenuBuilt) return; window._staffMenuBuilt = true;
   const $ = id => document.getElementById(id);
@@ -1506,6 +1517,8 @@ function buildStaffMenu() {
   const recon = $('nav-reconcile-btn'); recon.classList.add('nav-sub');
   const old = $('nav-bankimport-btn'); old.classList.add('nav-sub'); setLabel(old, '🏦', 'Ledger Bank Import');
   sub.append(subBank, subCard, recon, old);
+  bank.classList.add('nav-has-sub');
+  bank.addEventListener('click', () => { STATE.bankOpen = !STATE.bankOpen; bankSubSync(); });
   setLabel($('nav-accounts-btn'), '📒', 'Chart of Accounts'); setLabel($('nav-biztransactions-btn'), '🔁', 'Transactions');
   setLabel($('nav-journal-btn'), '📋', 'Journal Entries'); setLabel($('nav-items-btn'), '📦', 'Items and Inventory');
   const inv = $('nav-invoices-btn'); setLabel(inv, '🧾', 'Sales (Invoices)'); inv.hidden = true;
@@ -1607,6 +1620,7 @@ function navigateTo(screen) {
   try { cpSyncScope(); } catch (_) {}
   if (STATE.isStaff) { try { localStorage.setItem('lf_screen', screen); } catch (_) {} }
   document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.screen === screen));
+  if (STATE.isStaff) { try { bankSubSync(); } catch (_) {} }
   renderScreen(screen);
 }
 function renderScreen(screen) {
@@ -5692,7 +5706,7 @@ function updateClientDropdown() {
     const sel = (STATE.clientRows || []).find(r => r.id === STATE.selectedClientId);
     const show = !!sel && (sel.client_type || 'personal') === 'business';
     ['nav-contacts-btn','nav-vendors-btn','nav-items-btn','nav-biztaxes-btn','nav-biztransactions-btn','nav-bizbank-btn','nav-invoices-btn','nav-expenses-btn','nav-accounts-btn','nav-journal-btn','nav-s-employees','nav-s-home','nav-s-inctrack','nav-s-billtrack'].forEach(id => { const b = document.getElementById(id); if (b) b.hidden = !show; });
-    const bs = document.getElementById('nav-bank-sub'); if (bs) bs.hidden = !show;
+    bankSubSync();
   }
 
   const want = STATE.selectedClientId || '';
@@ -6240,7 +6254,7 @@ function bizCid() { return STATE.isStaff ? STATE.selectedClientId : STATE.client
 function bizTodayStr() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function bizAddDays(n) { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function bizDayDiff(a, b) { return Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000); }
-function bizNavVisible(screen) { return [...document.querySelectorAll(`#sidenav [data-screen="${screen}"]`)].some(b => !b.hidden && !b.closest('[hidden]')); }
+function bizNavVisible(screen) { return [...document.querySelectorAll(`#sidenav [data-screen="${screen}"]`)].some(b => !b.hidden && !([...(function(){const a=[];let n=b.parentElement;while(n&&n.id!=='sidenav'){if(n.hidden&&n.id!=='nav-bank-sub')a.push(n);n=n.parentElement;}return a;})()].length) && (!b.closest('#nav-bank-sub') || (document.getElementById('nav-bizbank-btn')||{}).hidden === false)); }
 function bizAfterSave(fallback) {
   const cs = STATE.currentScreen;
   if (['bizhome', 'incometracker', 'billtracker'].includes(cs)) renderScreen(cs);
