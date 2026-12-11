@@ -13775,7 +13775,13 @@ function openNewFirmChargeModal() {
         <button class="modal-close" onclick="closeModal('new-firm-charge-backdrop')" aria-label="Close">×</button>
       </div>
       <div class="modal-body">
-        <div style="font-size:13px;color:var(--muted);margin-bottom:14px">Adding a charge to: <strong>${esc(clientName)}</strong></div>
+        <div class="form-group">
+          <label for="nfc-client">Client *</label>
+          <select id="nfc-client">
+            <option value="">— Choose a client —</option>
+            ${(STATE.clientRows || []).slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(c => `<option value="${esc(c.id)}" ${c.id === STATE.selectedClientId ? 'selected' : ''}>${esc(c.full_name || 'Unnamed')}</option>`).join('')}
+          </select>
+        </div>
         <div class="form-group">
           <label for="nfc-service">Service from your list <span style="font-weight:400;color:var(--muted)">(optional, fills in the description and price)</span></label>
           <select id="nfc-service"><option value="">Loading services…</option></select>
@@ -13833,6 +13839,8 @@ function openNewFirmChargeModal() {
     const status  = bd.querySelector('#nfc-status').value;
     const errEl   = bd.querySelector('#nfc-error');
 
+    const clientId = bd.querySelector('#nfc-client').value;
+    if (!clientId) { errEl.textContent = 'Please choose the client.'; return; }
     if (!desc) { errEl.textContent = 'Description is required.'; return; }
     if (!amount || amount <= 0) { errEl.textContent = 'Enter a valid amount.'; return; }
 
@@ -13840,7 +13848,7 @@ function openNewFirmChargeModal() {
     saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
 
     const payload = {
-      client_id:   STATE.selectedClientId,
+      client_id:   clientId,
       description: desc,
       amount,
       due_date:    due || null,
