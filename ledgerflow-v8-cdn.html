@@ -14076,31 +14076,79 @@ async function renderReports(container) {
   window._rptClients = {};
   (clients || []).forEach(c => { window._rptClients[c.id] = c; });
 
-  container.innerHTML = pageShell('Reports', 'Smart reports by client type', '', `
-    <div id="rpt-controls" style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:20px">
-      <div style="display:flex;flex-direction:column;gap:4px">
-        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Client</label>
-        <select id="rpt-client" onchange="onRptClientChange()" style="padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;min-width:220px">
-          <option value="">— Select a client —</option>
-          ${(clients||[]).map(c => `<option value="${esc(c.id)}">${esc(c.full_name)}</option>`).join('')}
-        </select>
+  container.innerHTML = pageShell('Reports', 'Pick a client, a period, then a report', '', `
+    <style>
+      #rpt-controls { background:var(--surface); border:1.5px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:20px; display:grid; gap:18px; }
+      #rpt-controls .rpt-step { display:flex; flex-direction:column; gap:8px; min-width:0; }
+      #rpt-controls .rpt-lab { font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.07em; display:flex; align-items:center; gap:8px; }
+      #rpt-controls .rpt-num { width:20px; height:20px; border-radius:50%; background:var(--navy,#0f1f3d); color:#fff; font-size:11px; display:inline-flex; align-items:center; justify-content:center; letter-spacing:0; }
+      #rpt-controls select, #rpt-controls input[type=date] { padding:9px 12px; border-radius:8px; border:1.5px solid var(--border); background:var(--surface); color:var(--text); font-size:13px; min-width:0; max-width:100%; }
+      .rpt-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+      .rpt-chip { padding:6px 12px; border-radius:999px; border:1.5px solid var(--border); background:transparent; color:var(--text); font-size:12px; cursor:pointer; }
+      .rpt-chip:hover { border-color:var(--navy,#0f1f3d); }
+      .rpt-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; }
+      .rpt-tile { text-align:left; padding:12px 14px; border-radius:10px; border:1.5px solid var(--border); background:var(--surface); color:var(--text); cursor:pointer; display:flex; flex-direction:column; gap:3px; }
+      .rpt-tile:hover { border-color:var(--navy,#0f1f3d); box-shadow:0 2px 8px rgba(15,31,61,.08); }
+      .rpt-tile.on { border-color:var(--green,#16a34a); background:rgba(22,163,74,.07); }
+      .rpt-tile b { font-size:13px; } .rpt-tile span { font-size:11.5px; color:var(--muted); line-height:1.35; }
+      .rpt-empty { text-align:center; padding:44px 20px; color:var(--muted); border:1.5px dashed var(--border); border-radius:14px; }
+      .rpt-empty .big { font-size:34px; margin-bottom:6px; }
+    </style>
+    <div id="rpt-controls">
+      <div class="rpt-step">
+        <div class="rpt-lab"><span class="rpt-num">1</span> Client</div>
+        <div class="rpt-row">
+          <select id="rpt-client" onchange="onRptClientChange()" style="min-width:260px">
+            <option value="">— Select a client —</option>
+            ${(clients||[]).map(c => `<option value="${esc(c.id)}">${esc(c.full_name)}</option>`).join('')}
+          </select>
+          <span id="rpt-client-badge"></span>
+        </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:4px">
-        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">From</label>
-        <input id="rpt-from" type="date" value="${firstOfYear}" style="padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px">
+      <div class="rpt-step">
+        <div class="rpt-lab"><span class="rpt-num">2</span> Period</div>
+        <div class="rpt-row">
+          <input id="rpt-from" type="date" value="${firstOfYear}" aria-label="From">
+          <span style="color:var(--muted);font-size:13px">to</span>
+          <input id="rpt-to" type="date" value="${todayStr}" aria-label="To">
+        </div>
+        <div class="rpt-row">
+          <button class="rpt-chip" onclick="rptPeriod('year')">This year</button>
+          <button class="rpt-chip" onclick="rptPeriod('lastyear')">Last year</button>
+          <button class="rpt-chip" onclick="rptPeriod('quarter')">This quarter</button>
+          <button class="rpt-chip" onclick="rptPeriod('lastmonth')">Last month</button>
+          <button class="rpt-chip" onclick="rptPeriod('12m')">Last 12 months</button>
+        </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:4px">
-        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">To</label>
-        <input id="rpt-to" type="date" value="${todayStr}" style="padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:13px">
+      <div class="rpt-step">
+        <div class="rpt-lab"><span class="rpt-num">3</span> Report</div>
+        <div id="rpt-buttons"><div style="font-size:13px;color:var(--muted)">Choose a client first and the reports for that client will appear here.</div></div>
       </div>
-      <div id="rpt-buttons" style="display:flex;gap:8px;flex-wrap:wrap"></div>
     </div>
-    <div id="rpt-client-badge" style="margin-bottom:16px"></div>
     <div id="rpt-output">
-      <div class="empty"><div class="empty-icon">📈</div><p>Select a client to see their available reports.</p></div>
+      <div class="rpt-empty"><div class="big">📈</div>Your report will show here.</div>
     </div>
   `);
+  // Pre-select the client chosen in Scope, if any
+  if (STATE.selectedClientId && window._rptClients[STATE.selectedClientId]) {
+    document.getElementById('rpt-client').value = STATE.selectedClientId;
+    onRptClientChange();
+  }
 }
+
+window.rptPeriod = function (k) {
+  const d = new Date(), y = d.getFullYear(), m = d.getMonth();
+  const f = dt => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  let a, b = d;
+  if (k === 'year') a = new Date(y, 0, 1);
+  else if (k === 'lastyear') { a = new Date(y - 1, 0, 1); b = new Date(y - 1, 11, 31); }
+  else if (k === 'quarter') a = new Date(y, Math.floor(m / 3) * 3, 1);
+  else if (k === 'lastmonth') { a = new Date(y, m - 1, 1); b = new Date(y, m, 0); }
+  else { a = new Date(y - 1, m, d.getDate() + 1); }
+  document.getElementById('rpt-from').value = f(a);
+  document.getElementById('rpt-to').value = f(b);
+  if (window._rptType && document.getElementById('rpt-client')?.value) runReport(window._rptType);
+};
 
 // Called when client dropdown changes — show the right buttons for their type
 window.onRptClientChange = function() {
@@ -14109,11 +14157,12 @@ window.onRptClientChange = function() {
   const btnDiv = document.getElementById('rpt-buttons');
   const badge  = document.getElementById('rpt-client-badge');
   const out    = document.getElementById('rpt-output');
+  window._rptType = null;
 
   if (!clientId) {
-    if (btnDiv) btnDiv.innerHTML = '';
+    if (btnDiv) btnDiv.innerHTML = '<div style="font-size:13px;color:var(--muted)">Choose a client first and the reports for that client will appear here.</div>';
     if (badge)  badge.innerHTML = '';
-    if (out)    out.innerHTML = '<div class="empty"><div class="empty-icon">📈</div><p>Select a client to see their available reports.</p></div>';
+    if (out)    out.innerHTML = '<div class="rpt-empty"><div class="big">📈</div>Your report will show here.</div>';
     return;
   }
 
@@ -14121,34 +14170,29 @@ window.onRptClientChange = function() {
   const et = (client?.entity_type || '').toLowerCase();
   const isIndividual = et === 'individual' || et === '' || !et;
 
-  // Badge showing client type
   if (badge) {
-    const label = isIndividual ? '👤 Individual / Tax Client' : '🏢 Business Client';
+    const label = isIndividual ? '👤 Individual / Tax client' : '🏢 Business client';
     const color = isIndividual ? '#6c5ce7' : '#00b894';
-    badge.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:20px;background:${color}22;color:${color};font-size:12px;font-weight:600">${label} · <span style="font-weight:400;text-transform:capitalize">${esc(client?.entity_type || 'Individual')}</span></span>`;
+    badge.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:20px;background:${color}22;color:${color};font-size:12px;font-weight:600">${label}</span>`;
   }
 
-  // Show appropriate action buttons
+  const tile = (k, t, d) => `<button class="rpt-tile" data-rpt="${k}" onclick="runReport('${k}')"><b>${t}</b><span>${d}</span></button>`;
   if (btnDiv) {
-    if (isIndividual) {
-      btnDiv.innerHTML = `
-        <button onclick="runReport('income-summary')" class="btn btn-primary" style="white-space:nowrap">💰 Income Summary</button>
-        <button onclick="runReport('expense-summary')" class="btn btn-primary" style="white-space:nowrap;background:#e17055">💸 Expense Summary</button>
-        <button onclick="runReport('documents')" class="btn btn-secondary" style="white-space:nowrap">📁 Documents</button>
-        <button onclick="runReport('tax-checklist')" class="btn btn-secondary" style="white-space:nowrap">✅ Tax Checklist</button>
-      `;
-    } else {
-      btnDiv.innerHTML = `
-        <button onclick="runReport('pl')" class="btn btn-primary" style="white-space:nowrap">📊 P&amp;L</button>
-        <button onclick="runReport('bs')" class="btn btn-primary" style="white-space:nowrap;background:#6c5ce7">⚖️ Balance Sheet</button>
-        <button onclick="runReport('tb')" class="btn btn-secondary" style="white-space:nowrap">📋 Trial Balance</button>
-        <button onclick="runReport('income-summary')" class="btn btn-secondary" style="white-space:nowrap">💰 Income</button>
-        <button onclick="runReport('expense-summary')" class="btn btn-secondary" style="white-space:nowrap">💸 Expenses</button>
-      `;
-    }
+    btnDiv.innerHTML = '<div class="rpt-tiles">' + (isIndividual ? [
+      tile('income-summary', '💰 Income Summary', 'Money received, by category'),
+      tile('expense-summary', '💸 Expense Summary', 'Spending, by category'),
+      tile('documents', '📁 Documents', 'Files the client uploaded'),
+      tile('tax-checklist', '✅ Tax Checklist', 'What is ready for the return')
+    ] : [
+      tile('pl', '📊 Profit &amp; Loss', 'Income minus expenses for the period'),
+      tile('bs', '⚖️ Balance Sheet', 'Assets, liabilities and equity'),
+      tile('tb', '📋 Trial Balance', 'Debits and credits by account'),
+      tile('income-summary', '💰 Income', 'Money received, by category'),
+      tile('expense-summary', '💸 Expenses', 'Spending, by category')
+    ]).join('') + '</div>';
   }
 
-  if (out) out.innerHTML = '<div class="empty"><div class="empty-icon">📊</div><p>Choose a report above.</p></div>';
+  if (out) out.innerHTML = '<div class="rpt-empty"><div class="big">👆</div>Choose a report above.</div>';
 };
 
 window.runReport = async function(type) {
@@ -14157,6 +14201,8 @@ window.runReport = async function(type) {
   const to         = document.getElementById('rpt-to')?.value;
   const out        = document.getElementById('rpt-output');
   if (!clientId || !from || !to) { showToast('Please select a client and date range.', 'red'); return; }
+  window._rptType = type;
+  document.querySelectorAll('.rpt-tile').forEach(t => t.classList.toggle('on', t.dataset.rpt === type));
   out.innerHTML = '<div class="loading-block"><span class="spinner"></span> Generating report…</div>';
 
   const clientName = document.getElementById('rpt-client').selectedOptions[0]?.text || '';
