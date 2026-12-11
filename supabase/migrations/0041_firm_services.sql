@@ -1,0 +1,3 @@
+-- Applied via the Supabase connector. Firm's own catalog of services with default prices.
+-- Staff only (is_firm_staff), no anon access; separate from client data.
+-- Table: firm_services (name unique case-insensitive, category, description, price, unit, is_active, notes)

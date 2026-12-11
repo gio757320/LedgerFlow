@@ -1568,9 +1568,9 @@ function buildStaffMenu() {
   // 4) Firm Settings
   firm.querySelector('.nav-label').textContent = 'Firm Settings';
   setLabel(adminInv, '🧾', 'Invoices (Firm)');
-  const fExp = mk('firmexpenses', '💸', 'Expenses (Firm)', 'nav-s-firm-expenses'), fVen = mk('firmvendors', '🏪', 'Vendors (Firm)', 'nav-s-firm-vendors');
+  const fSvc = mk('firmservices', '🧰', 'Services (Firm)', 'nav-s-firm-services'), fExp = mk('firmexpenses', '💸', 'Expenses (Firm)', 'nav-s-firm-expenses'), fVen = mk('firmvendors', '🏪', 'Vendors (Firm)', 'nav-s-firm-vendors');
   setLabel(clients, '👥', 'Clients');
-  [$('nav-staff-btn'), $('nav-checklist-btn'), adminInv, fExp, fVen, clients].forEach(n => firm.appendChild(n));
+  [$('nav-staff-btn'), $('nav-checklist-btn'), adminInv, fSvc, fExp, fVen, clients].forEach(n => firm.appendChild(n));
 }
 function renderFirmPlaceholder(container, title, text) {
   container.innerHTML = pageShell(title, 'Firm\'s own accounting', '', `<div class="card"><div class="card-body" style="text-align:center;padding:40px 20px"><div style="font-size:34px">🏢</div><div style="font-weight:700;font-size:16px;margin:8px 0 4px">Coming soon</div><div style="font-size:13px;color:var(--muted);max-width:460px;margin:0 auto">${text}</div></div></div>`);
@@ -1749,6 +1749,9 @@ function renderScreen(screen) {
     case 'bizbank-card':
       window._bkFilter = screen === 'bizbank-bank' ? 'bank' : screen === 'bizbank-card' ? 'card' : null;
       renderBank(container);
+      break;
+    case 'firmservices':
+      renderFirmServices(container);
       break;
     case 'firmexpenses':
       renderFirmExpenses(container);
@@ -6617,6 +6620,85 @@ window.fxSave = async function (id) {
   if (res.error) { err.textContent = 'Could not save: ' + res.error.message; btn.disabled = false; return; }
   closeModal('fx-modal-backdrop'); showToast(id ? 'Expense updated.' : 'Expense saved.');
   await fxLoad(); fxDraw();
+};
+
+// ── Firm services catalog (Dec 11 2026, migration 0041): what the firm sells, with default prices ──
+const FS_CATS = ['Bookkeeping', 'Income tax – individual', 'Income tax – business', 'Payroll', 'Business formation', 'Advisory', 'Other'];
+window._fs = window._fs || { rows: [], filter: 'all', q: '' };
+async function renderFirmServices(container) {
+  container.innerHTML = pageShell('Services (Firm)', 'What the firm sells, with default prices', '<button class="btn btn-primary" onclick="fsOpen()">+ Add Service</button>',
+    '<div class="loading-block"><span class="spinner"></span> Loading services…</div>');
+  try { window._fs.rows = await bizFetchAll(() => sb.from('firm_services').select('*').order('category').order('name').order('id')); }
+  catch (e) {
+    container.innerHTML = pageShell('Services (Firm)', '', '', `<div class="alert alert-red" style="margin:28px">The services could not be loaded: ${esc(e.message || String(e))}</div>`);
+    return;
+  }
+  fsDraw();
+}
+function fsDraw() {
+  const container = document.getElementById('screen-container'); if (!container || STATE.currentScreen !== 'firmservices') return;
+  const f = window._fs, cats = [...new Set(f.rows.map(r => r.category || 'No category'))].sort();
+  const q = (f.q || '').toLowerCase().trim();
+  const list = f.rows.filter(r => (f.filter === 'all' || (r.category || 'No category') === f.filter) && (!q || (r.name + ' ' + (r.description || '') + ' ' + (r.category || '')).toLowerCase().includes(q)));
+  const money = n => bizMoney(parseFloat(n) || 0);
+  const groups = {}; list.forEach(r => { const k = r.category || 'No category'; (groups[k] = groups[k] || []).push(r); });
+  const body = list.length ? Object.keys(groups).sort().map(k => `<div class="card" style="margin-bottom:14px"><div class="card-h">${esc(k)} <span style="font-weight:400;color:var(--muted);font-size:12px">· ${groups[k].length}</span></div>` +
+      `<div class="card-body" style="padding:0;overflow-x:auto"><table class="data-table"><thead><tr><th>Service</th><th>Description (shown on the invoice)</th><th style="text-align:right">Price</th><th></th></tr></thead><tbody>` +
+      groups[k].map(r => `<tr${r.is_active ? '' : ' style="opacity:.6"'}><td style="font-weight:600">${esc(r.name)}${r.is_active ? '' : ' <span style="font-size:11px;color:var(--muted);font-weight:400">(inactive)</span>'}</td>` +
+        `<td style="font-size:12.5px;color:var(--muted)">${esc(r.description || '—')}</td>` +
+        `<td style="text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap">${money(r.price)}${r.unit ? ` <span style="font-size:11px;color:var(--muted)">/ ${esc(r.unit)}</span>` : ''}</td>` +
+        `<td style="white-space:nowrap;text-align:right"><button class="btn btn-sm btn-outline" onclick="fsOpen('${esc(r.id)}')">Edit</button> <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="fsDelete('${esc(r.id)}')" aria-label="Delete">🗑</button></td></tr>`).join('') +
+      `</tbody></table></div></div>`).join('')
+    : `<div class="empty" style="padding:40px 20px"><div class="empty-icon">🧰</div>${f.rows.length ? 'Nothing matches.' : 'No services yet. Click “+ Add Service” to add the first one, for example “Individual tax return”.'}</div>`;
+  container.innerHTML = pageShell('Services (Firm)', 'What the firm sells, with default prices', '<button class="btn btn-primary" onclick="fsOpen()">+ Add Service</button>',
+    `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><input id="fs-search" class="input" placeholder="🔍 Search services…" value="${esc(f.q || '')}" style="max-width:260px;min-width:0" oninput="fsSearch(this.value)">` +
+    `<select class="input" style="max-width:240px;min-width:0" onchange="fsCat(this.value)"><option value="all">All categories</option>${cats.map(c => `<option value="${esc(c)}" ${f.filter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>` +
+    body + `<div style="font-size:12px;color:var(--muted);margin-top:6px">When you add a firm charge (Invoices (Firm)), pick a service here and its name and price fill in for you. Kept apart from client data.</div>`);
+  const s = document.getElementById('fs-search'); if (s && document.activeElement !== s && f.q) { /* keep typing position */ }
+}
+window.fsSearch = function (v) { window._fs.q = v; fsDraw(); const s = document.getElementById('fs-search'); if (s) { s.focus(); s.setSelectionRange(v.length, v.length); } };
+window.fsCat = function (v) { window._fs.filter = v; fsDraw(); };
+window.fsOpen = function (id) {
+  const r = id ? window._fs.rows.find(x => x.id === id) : null, v = k => r ? esc(r[k] == null ? '' : r[k]) : '';
+  const cats = [...new Set(FS_CATS.concat(window._fs.rows.map(x => x.category).filter(Boolean)))];
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'fs-modal-backdrop';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:520px"><div class="modal-header"><h3>${r ? '✏️ Edit service' : '🧰 Add service'}</h3><button class="modal-close" onclick="closeModal('fs-modal-backdrop')" aria-label="Close">×</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label for="fs-name">Service name *</label><input id="fs-name" type="text" placeholder="e.g. Individual tax return (1040)" value="${v('name')}"></div>
+      <div class="form-group"><label for="fs-cat">Category</label><input id="fs-cat" type="text" list="fs-cat-list" placeholder="Pick one or type a new one" value="${v('category')}"><datalist id="fs-cat-list">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+      <div class="form-group"><label for="fs-desc">Description (shown on the invoice, optional)</label><input id="fs-desc" type="text" value="${v('description')}"></div>
+      <div class="form-row"><div class="form-group"><label for="fs-price">Default price ($)</label><input id="fs-price" type="number" min="0" step="0.01" placeholder="0.00" value="${r ? esc(r.price) : ''}"></div>
+        <div class="form-group"><label for="fs-unit">Per</label><input id="fs-unit" type="text" placeholder="return, month, hour…" value="${v('unit')}"></div></div>
+      <div class="form-group"><label for="fs-notes">Internal notes (not shown on the invoice)</label><textarea id="fs-notes" rows="2">${v('notes')}</textarea></div>
+      ${r ? `<div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input id="fs-active" type="checkbox" ${r.is_active ? 'checked' : ''}> Active (shows in the list when adding a charge)</label></div>` : ''}
+      <div class="modal-error" id="fs-error"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('fs-modal-backdrop')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button>
+      <button class="btn btn-primary" id="fs-save" onclick="fsSave(${r ? `'${esc(r.id)}'` : 'null'})">${r ? '💾 Save Changes' : '🧰 Save Service'}</button></div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('fs-modal-backdrop'); });
+  bd.querySelector('#fs-name').focus();
+};
+window.fsSave = async function (id) {
+  const $ = s => document.getElementById(s), err = $('fs-error'), btn = $('fs-save'), t = s => $(s).value.trim() || null;
+  const name = $('fs-name').value.trim(), price = $('fs-price').value === '' ? 0 : parseFloat($('fs-price').value);
+  if (!name) { err.textContent = 'Please type the service name.'; return; }
+  if (isNaN(price) || price < 0) { err.textContent = 'Please enter a valid price, or leave it empty.'; return; }
+  if (window._fs.rows.some(x => x.id !== id && x.name.trim().toLowerCase() === name.toLowerCase())) { err.textContent = `You already have a service named “${name}”.`; return; }
+  const row = { name, category: t('fs-cat'), description: t('fs-desc'), price, unit: t('fs-unit'), notes: t('fs-notes'), updated_at: new Date().toISOString() };
+  if (id) row.is_active = $('fs-active').checked;
+  btn.disabled = true;
+  const res = id ? await sb.from('firm_services').update(row).eq('id', id) : await sb.from('firm_services').insert(row);
+  if (res.error) { err.textContent = 'Could not save: ' + res.error.message; btn.disabled = false; return; }
+  closeModal('fs-modal-backdrop'); showToast(id ? 'Service updated.' : 'Service saved.');
+  renderFirmServices(document.getElementById('screen-container'));
+};
+window.fsDelete = async function (id) {
+  const r = window._fs.rows.find(x => x.id === id);
+  if (!confirm(`Delete “${r ? r.name : 'this service'}”? Charges already created are not affected. (To hide it without deleting, edit it and untick Active.)`)) return;
+  const { error } = await sb.from('firm_services').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  showToast('Service deleted.');
+  renderFirmServices(document.getElementById('screen-container'));
 };
 
 // ── Firm vendors ──
@@ -13695,6 +13777,10 @@ function openNewFirmChargeModal() {
       <div class="modal-body">
         <div style="font-size:13px;color:var(--muted);margin-bottom:14px">Adding a charge to: <strong>${esc(clientName)}</strong></div>
         <div class="form-group">
+          <label for="nfc-service">Service from your list <span style="font-weight:400;color:var(--muted)">(optional, fills in the description and price)</span></label>
+          <select id="nfc-service"><option value="">Loading services…</option></select>
+        </div>
+        <div class="form-group">
           <label for="nfc-desc">Description *</label>
           <input id="nfc-desc" type="text" placeholder="e.g. Tax preparation — 2025 returns" autocomplete="off">
         </div>
@@ -13725,6 +13811,20 @@ function openNewFirmChargeModal() {
   `;
   document.body.appendChild(bd);
   bd.addEventListener('click', e => { if (e.target === bd) closeModal('new-firm-charge-backdrop'); });
+
+  // Service picker: fills the description and the default price (both can still be changed)
+  (async () => {
+    const sel = bd.querySelector('#nfc-service'); let svcs = [];
+    try { svcs = (await bizFetchAll(() => sb.from('firm_services').select('id,name,category,description,price,unit').eq('is_active', true).order('category').order('name').order('id'))); } catch (_) {}
+    if (!svcs.length) { sel.innerHTML = '<option value="">(No services yet. Add them in Services (Firm).)</option>'; return; }
+    const by = {}; svcs.forEach(s => { (by[s.category || 'Other'] = by[s.category || 'Other'] || []).push(s); });
+    sel.innerHTML = '<option value="">— Type it myself —</option>' + Object.keys(by).sort().map(k => `<optgroup label="${esc(k)}">${by[k].map(s => `<option value="${esc(s.id)}">${esc(s.name)}${parseFloat(s.price) > 0 ? ' — ' + bizMoney(parseFloat(s.price)) : ''}</option>`).join('')}</optgroup>`).join('');
+    sel.addEventListener('change', () => {
+      const s = svcs.find(x => x.id === sel.value); if (!s) return;
+      bd.querySelector('#nfc-desc').value = s.description ? `${s.name} — ${s.description}` : s.name;
+      if (parseFloat(s.price) > 0) bd.querySelector('#nfc-amount').value = parseFloat(s.price);
+    });
+  })();
 
   bd.querySelector('#nfc-save').addEventListener('click', async () => {
     const amount  = parseFloat(bd.querySelector('#nfc-amount').value) || 0;
