@@ -1,0 +1,4 @@
+-- (Applied via the Supabase connector on Dec 11 2026; kept here as documentation.)
+-- The firm's own books: one special client record (is_firm = true) that holds the firm's expenses and vendors.
+-- Chart of accounts seeded from the 'Professional Services' template. firm_close_queue() now skips is_firm rows.
+-- The record is left out of client counts/lists in the app and never receives client emails (email_alerts = false, no login).
