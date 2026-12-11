@@ -1,0 +1,4 @@
+-- (Applied via the Supabase connector on Dec 11 2026; kept here as documentation.)
+-- firm_accounts, firm_vendors, firm_expenses: the firm's own books, separate from all client tables.
+-- RLS: firm staff only (is_firm_staff()). Grants: authenticated select/insert/update/delete, service_role all, never anon.
+-- Seeded firm_accounts from the 'Professional Services' coa template. Removed the temporary is_firm client record from 0039.
