@@ -1575,7 +1575,7 @@ function renderFirmPlaceholder(container, title, text) {
   container.innerHTML = pageShell(title, 'Firm\'s own accounting', '', `<div class="card"><div class="card-body" style="text-align:center;padding:40px 20px"><div style="font-size:34px">🏢</div><div style="font-weight:700;font-size:16px;margin:8px 0 4px">Coming soon</div><div style="font-size:13px;color:var(--muted);max-width:460px;margin:0 auto">${text}</div></div></div>`);
 }
 function renderClientTypes(container) {
-  const rows = (STATE.clientRows || []).filter(r => r.status !== 'inactive' && !r.is_firm);
+  const rows = (STATE.clientRows || []).filter(r => r.status !== 'inactive');
   const groups = [['personal', '👤 Individual', 'Personal income tax (I/T)'], ['business', '🏢 Business', 'Bookkeeping and income tax (I/T)']];
   container.innerHTML = pageShell('Customers / Clients', 'Client types', '', `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px">` + groups.map(g => {
     const list = rows.filter(r => (r.client_type || 'personal') === g[0]);
@@ -1754,13 +1754,11 @@ function renderScreen(screen) {
       renderBank(container);
       break;
     case 'firmexpenses':
-    case 'firmvendors': {
-      // The firm's own books live in one special client record (is_firm = true)
-      const fr = (STATE.clientRows || []).find(r => r.is_firm);
-      if (fr) { selectClientAndNavigate(fr.id, screen === 'firmexpenses' ? 'expenses' : 'bizvendors'); break; }
-      renderFirmPlaceholder(container, screen === 'firmexpenses' ? 'Expenses (Firm)' : 'Vendors (Firm)', 'The firm\'s own books record was not found. Please contact support.');
+      renderFirmExpenses(container);
       break;
-    }
+    case 'firmvendors':
+      renderFirmVendors(container);
+      break;
     case 'clienttypes':
       renderClientTypes(container);
       break;
@@ -2118,7 +2116,7 @@ async function renderDashboard(container) {
   const [clientsRes, jeRes, taxRes, rwRes, actRes] = await Promise.all([sb.from('clients').select('id', {
     count: 'exact',
     head: true
-  }).eq('status', 'active').eq('is_firm', false), jeQ, taxQ, rwQ, actQ]);
+  }).eq('status', 'active'), jeQ, taxQ, rwQ, actQ]);
 
   // If a client is selected, show their name in the KPI label instead of "Active"
   const clientsEl = document.getElementById('d-clients');
@@ -4823,7 +4821,7 @@ async function renderClients(container) {
   const main = container.querySelector('#main');
 
   // Build query — join regions for name; filter by staff regions if not admin
-  let query = sb.from('clients').select('*, regions(id,name)').eq('is_firm', false).order('full_name');
+  let query = sb.from('clients').select('*, regions(id,name)').order('full_name');
 
   if (!STATE.isAdmin && STATE.staffRow) {
     // Load this staff member's assigned region IDs
@@ -5914,16 +5912,6 @@ async function renderExpenses(container) {
   });
   const topCats = Object.entries(catMap).sort((a,b) => b[1]-a[1]).slice(0,5);
 
-  // The firm's own books get a month-by-month chart (this year next to last year)
-  let firmChart = '';
-  if ((STATE.clientRows || []).some(r => r.id === clientId && r.is_firm)) {
-    const Y = now.getFullYear(), cur = bizMonthly(expenses || [], 'expense_date', 'amount', Y), prev = bizMonthly(expenses || [], 'expense_date', 'amount', Y - 1);
-    const has = cur.concat(prev).some(v => v > 0);
-    firmChart = `<div class="card" style="margin-bottom:24px"><div class="card-h">Firm spending by month</div><div class="card-body">` + (has
-      ? bizLegend([{ name: String(Y - 1), color: BIZ_C.prev }, { name: String(Y), color: BIZ_C.expense }]) + bizBars([{ name: String(Y - 1), color: BIZ_C.prev, values: prev }, { name: String(Y), color: BIZ_C.expense, values: cur }], `Firm expenses by month, ${Y - 1} and ${Y}`)
-      : bizEmpty('Add the firm\'s first expense and the chart will appear here.')) + `</div></div>`;
-  }
-
   const statusColor = { pending:'var(--gold)', reviewed:'var(--navy)', approved:'var(--green)' };
   const methodIcon  = { cash:'💵', credit_card:'💳', debit_card:'💳', check:'📝', other:'🔁' };
 
@@ -5970,8 +5958,6 @@ async function renderExpenses(container) {
         <div style="font-size:28px;font-weight:700;margin-top:4px;color:${pending?'var(--gold)':'var(--text)'}">${pending}</div>
       </div></div>
     </div>
-
-    ${firmChart}
 
     ${topCats.length ? `<div class="card" style="margin-bottom:24px"><div class="card-h">Top Categories (${thisYear})</div><div class="card-body">
       ${topCats.map(([cat,amt]) => {
@@ -6455,7 +6441,7 @@ async function fcMount(container) {
   ]);
   const host = document.getElementById('fc-wrap'); if (!host) return;
   const known = new Set((STATE.clientRows || []).map(r => r.id));
-  const active = (STATE.clientRows || []).filter(r => (r.status || 'active') === 'active' && !r.is_firm);
+  const active = (STATE.clientRows || []).filter(r => (r.status || 'active') === 'active');
 
   // 1. Clients by type
   const nBiz = active.filter(r => (r.client_type || 'personal') === 'business').length, nInd = active.length - nBiz;
@@ -6495,6 +6481,206 @@ async function fcMount(container) {
   host.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="fd-sec" style="margin:0">Firm snapshot</span></div>` +
     `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px">${clientsCard}${retCard}${ageCard}${collCard}</div>`;
 }
+
+// ════════════════════════════════════════════════════════════
+//  FIRM'S OWN BOOKS (Dec 11 2026, migration 0040)
+//  Separate tables firm_accounts / firm_vendors / firm_expenses. Nothing here touches client data.
+// ════════════════════════════════════════════════════════════
+window._fx = window._fx || { filter: 'all', rows: [], vendors: [], accts: [] };
+async function fxLoad() {
+  const f = window._fx;
+  const [rows, vendors, accts] = await Promise.all([
+    bizFetchAll(() => sb.from('firm_expenses').select('*').order('expense_date', { ascending: false }).order('id')),
+    bizFetchAll(() => sb.from('firm_vendors').select('*').order('company_name').order('id')),
+    sb.from('firm_accounts').select('id,account_number,name,type').eq('type', 'Expense').eq('is_active', true).order('account_number').then(r => r.data || [])
+  ]);
+  f.rows = rows; f.vendors = vendors; f.accts = accts;
+}
+async function renderFirmExpenses(container) {
+  container.innerHTML = pageShell('Expenses (Firm)', 'The firm\'s own books', '<button class="btn btn-secondary" onclick="fxOpen()">+ Add Expense</button>',
+    '<div class="loading-block"><span class="spinner"></span> Loading the firm\'s expenses…</div>');
+  try { await fxLoad(); }
+  catch (e) {
+    container.innerHTML = pageShell('Expenses (Firm)', '', '', `<div class="alert alert-red" style="margin:28px">The firm's expenses could not be loaded: ${esc(e.message || String(e))}</div>`);
+    return;
+  }
+  fxDraw();
+}
+function fxDraw() {
+  const container = document.getElementById('screen-container'); if (!container || STATE.currentScreen !== 'firmexpenses') return;
+  const f = window._fx, today = bizTodayStr(), Y = new Date().getFullYear();
+  const month = today.slice(0, 7);
+  const sum = a => a.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+  const bills = f.rows.filter(r => r.due_date && !r.paid_at);
+  const overdue = bills.filter(r => r.due_date < today);
+  const monthTot = sum(f.rows.filter(r => r.expense_date.startsWith(month))), yearTot = sum(f.rows.filter(r => r.expense_date.startsWith(String(Y))));
+  const tile = (lab, val, sub, color) => `<div class="card"><div class="card-body" style="padding:16px"><div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.06em">${lab}</div><div style="font-size:26px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;color:${color || 'var(--text)'}">${val}</div><div style="font-size:12px;color:var(--muted);margin-top:2px">${sub}</div></div></div>`;
+  const tiles = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px;margin-bottom:20px">` +
+    tile('THIS MONTH', bizMoney(monthTot), 'spent') + tile('YEAR TO DATE', bizMoney(yearTot), String(Y)) +
+    tile('BILLS TO PAY', bizMoney(sum(bills)), `${bills.length} unpaid${overdue.length ? ` · ${overdue.length} overdue` : ''}`, overdue.length ? '#c0392b' : '') + `</div>`;
+  // charts
+  const cur = bizMonthly(f.rows, 'expense_date', 'amount', Y), prev = bizMonthly(f.rows, 'expense_date', 'amount', Y - 1);
+  const hasAny = cur.concat(prev).some(v => v > 0);
+  const catTot = {}; f.rows.filter(r => r.expense_date.startsWith(String(Y))).forEach(r => { const k = r.category || 'Uncategorized'; catTot[k] = (catTot[k] || 0) + (parseFloat(r.amount) || 0); });
+  const cats = Object.entries(catTot).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, value], i) => ({ name, value, color: BIZ_PIE[i % BIZ_PIE.length] }));
+  const charts = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;margin-bottom:20px">` +
+    bizCard('Spending by month', `${Y - 1} and ${Y}`, hasAny ? bizLegend([{ name: String(Y - 1), color: BIZ_C.prev }, { name: String(Y), color: BIZ_C.expense }]) + bizBars([{ name: String(Y - 1), color: BIZ_C.prev, values: prev }, { name: String(Y), color: BIZ_C.expense, values: cur }], `Firm expenses by month, ${Y - 1} and ${Y}`) : bizEmpty('Add the firm\'s first expense and the chart will appear here.')) +
+    bizCard('Where the money goes', `Top categories, ${Y}`, cats.length ? fcBarList(cats, bizMoney) : bizEmpty('No expenses this year yet.')) + `</div>`;
+  // list
+  const list = f.filter === 'bills' ? bills.slice().sort((a, b) => a.due_date.localeCompare(b.due_date)) : f.rows;
+  const state = r => r.paid_at ? '<span style="color:var(--green);font-weight:600">Paid</span>'
+    : r.due_date ? `<span style="font-weight:600;${r.due_date < today ? 'color:#c0392b' : 'color:var(--gold)'}">${esc(bizWhen(r.due_date, today))}</span>` : '<span style="color:var(--muted)">—</span>';
+  const rowHtml = r => `<tr><td style="white-space:nowrap;font-size:12px">${esc(fmtDate(r.expense_date))}</td>` +
+    `<td style="font-weight:500">${esc(r.merchant)}${r.notes ? `<div style="font-size:11px;color:var(--muted)">${esc(r.notes)}</div>` : ''}</td>` +
+    `<td style="font-size:12px;color:var(--muted)">${esc(r.category || '—')}</td>` +
+    `<td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600">${bizMoney(parseFloat(r.amount) || 0)}</td><td>${state(r)}</td>` +
+    `<td style="white-space:nowrap;text-align:right">${r.due_date ? `<button class="btn btn-sm btn-outline" onclick="fxPaid('${esc(r.id)}',${r.paid_at ? 'false' : 'true'})">${r.paid_at ? 'Unpay' : 'Mark paid'}</button> ` : ''}` +
+    `<button class="btn btn-sm btn-outline" onclick="fxOpen('${esc(r.id)}')">Edit</button> <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="fxDelete('${esc(r.id)}')" aria-label="Delete">🗑</button></td></tr>`;
+  const table = list.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Vendor / Merchant</th><th>Category</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>${list.map(rowHtml).join('')}</tbody></table></div>`
+    : `<div class="empty" style="padding:40px 20px"><div class="empty-icon">🧾</div>${f.filter === 'bills' ? 'No unpaid bills.' : 'No expenses yet. Click “+ Add Expense” to log the first one.'}</div>`;
+  container.innerHTML = pageShell('Expenses (Firm)', 'The firm\'s own books', '<button class="btn btn-secondary" onclick="fxOpen()">+ Add Expense</button>',
+    tiles + charts + bizChips('fx', f.filter, [['all', 'All expenses', f.rows.length], ['bills', 'Bills to pay', bills.length]]) +
+    `<div class="card"><div class="card-body" style="padding:0;overflow-x:auto">${table}</div></div>` +
+    `<div style="font-size:12px;color:var(--muted);margin-top:10px">These are the firm's own records. They are kept apart from client data, so cleaning up test clients never touches them.</div>`);
+}
+window.fxSetFilter = function (k) { window._fx.filter = k; fxDraw(); };
+window.fxPaid = async function (id, paid) {
+  const { error } = await sb.from('firm_expenses').update({ paid_at: paid ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) { showToast('Could not update the bill: ' + error.message, 'red'); return; }
+  showToast(paid ? 'Bill marked paid.' : 'Bill marked unpaid again.');
+  await fxLoad(); fxDraw();
+};
+window.fxDelete = async function (id) {
+  if (!confirm('Delete this expense? This cannot be undone.')) return;
+  const { error } = await sb.from('firm_expenses').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  showToast('Expense deleted.');
+  await fxLoad(); fxDraw();
+};
+window.fxOpen = function (id) {
+  const f = window._fx, r = id ? f.rows.find(x => x.id === id) : null, today = bizTodayStr();
+  const vOpts = '<option value="">— Not in the vendor list —</option>' + f.vendors.filter(v => v.is_active !== false || (r && r.vendor_id === v.id)).map(v => `<option value="${esc(v.id)}" ${r && r.vendor_id === v.id ? 'selected' : ''}>${esc(v.company_name)}</option>`).join('');
+  const aOpts = '<option value="">— Choose a category —</option>' + f.accts.map(a => `<option value="${esc(a.id)}" ${r && r.account_id === a.id ? 'selected' : ''}>${esc(a.account_number)} — ${esc(a.name)}</option>`).join('');
+  const pm = ['', 'check', 'credit_card', 'debit_card', 'cash', 'bank_transfer', 'other'];
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'fx-modal-backdrop';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:520px"><div class="modal-header"><h3>${r ? '✏️ Edit firm expense' : '🧾 Add firm expense'}</h3><button class="modal-close" onclick="closeModal('fx-modal-backdrop')" aria-label="Close">×</button></div>
+    <div class="modal-body">
+      <div class="form-row"><div class="form-group"><label for="fx-date">Date *</label><input id="fx-date" type="date" value="${esc(r ? r.expense_date : today)}"></div>
+        <div class="form-group"><label for="fx-amount">Amount *</label><input id="fx-amount" type="number" step="0.01" min="0" placeholder="0.00" value="${r ? esc(r.amount) : ''}"></div></div>
+      <div class="form-group"><label for="fx-vendor">Vendor</label><select id="fx-vendor">${vOpts}</select></div>
+      <div class="form-group"><label for="fx-merchant">Paid to *</label><input id="fx-merchant" type="text" placeholder="Name of the vendor or store" value="${r ? esc(r.merchant) : ''}"></div>
+      <div class="form-group"><label for="fx-acct">Category</label><select id="fx-acct">${aOpts}</select></div>
+      <div class="form-row"><div class="form-group"><label for="fx-method">Paid with</label><select id="fx-method">${pm.map(m => `<option value="${m}" ${r && (r.payment_method || '') === m ? 'selected' : ''}>${m ? m.replace('_', ' ') : '—'}</option>`).join('')}</select></div>
+        <div class="form-group"><label for="fx-ref">Reference / check #</label><input id="fx-ref" type="text" value="${r ? esc(r.reference || '') : ''}"></div></div>
+      <div class="form-row"><div class="form-group"><label for="fx-due">Due date <span style="font-weight:400;color:var(--muted)">(only for a bill still to pay)</span></label><input id="fx-due" type="date" value="${r && r.due_date ? esc(r.due_date) : ''}"></div>
+        <div class="form-group" style="display:flex;align-items:flex-end"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input id="fx-paid" type="checkbox" ${r && r.paid_at ? 'checked' : ''}> Already paid</label></div></div>
+      <div class="form-group"><label for="fx-notes">Notes</label><textarea id="fx-notes" rows="2">${r ? esc(r.notes || '') : ''}</textarea></div>
+      <div class="modal-error" id="fx-error"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('fx-modal-backdrop')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button>
+      <button class="btn btn-primary" id="fx-save" onclick="fxSave(${r ? `'${esc(r.id)}'` : 'null'})">${r ? '💾 Save Changes' : '🧾 Save Expense'}</button></div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('fx-modal-backdrop'); });
+  const ven = bd.querySelector('#fx-vendor'), mer = bd.querySelector('#fx-merchant');
+  ven.addEventListener('change', () => { const v = f.vendors.find(x => x.id === ven.value); if (v) mer.value = v.company_name; });
+  bd.querySelector('#fx-date').focus();
+};
+window.fxSave = async function (id) {
+  const f = window._fx, $ = s => document.getElementById(s), err = $('fx-error'), btn = $('fx-save');
+  const date = $('fx-date').value, amount = parseFloat($('fx-amount').value), merchant = $('fx-merchant').value.trim();
+  if (!date) { err.textContent = 'Please choose the date.'; return; }
+  if (!merchant) { err.textContent = 'Please enter who was paid.'; return; }
+  if (!(amount >= 0) || isNaN(amount)) { err.textContent = 'Please enter the amount.'; return; }
+  const acct = f.accts.find(a => a.id === $('fx-acct').value), due = $('fx-due').value || null, paid = $('fx-paid').checked;
+  const old = id ? f.rows.find(x => x.id === id) : null;
+  const row = {
+    expense_date: date, amount, merchant, vendor_id: $('fx-vendor').value || null,
+    account_id: acct ? acct.id : null, category: acct ? acct.name : null,
+    payment_method: $('fx-method').value || null, reference: $('fx-ref').value.trim() || null, notes: $('fx-notes').value.trim() || null,
+    due_date: due, paid_at: paid ? ((old && old.paid_at) || new Date().toISOString()) : null, updated_at: new Date().toISOString()
+  };
+  btn.disabled = true;
+  let res;
+  if (id) res = await sb.from('firm_expenses').update(row).eq('id', id);
+  else { const u = (await sb.auth.getUser()).data.user; res = await sb.from('firm_expenses').insert({ ...row, entered_by: u ? u.id : null }); }
+  if (res.error) { err.textContent = 'Could not save: ' + res.error.message; btn.disabled = false; return; }
+  closeModal('fx-modal-backdrop'); showToast(id ? 'Expense updated.' : 'Expense saved.');
+  await fxLoad(); fxDraw();
+};
+
+// ── Firm vendors ──
+window._fv = window._fv || { rows: [], spend: {} };
+async function renderFirmVendors(container) {
+  container.innerHTML = pageShell('Vendors (Firm)', 'The firm\'s own books', '<button class="btn btn-secondary" onclick="fvOpen()">+ Add Vendor</button>',
+    '<div class="loading-block"><span class="spinner"></span> Loading vendors…</div>');
+  try {
+    const [vendors, exps] = await Promise.all([
+      bizFetchAll(() => sb.from('firm_vendors').select('*').order('company_name').order('id')),
+      bizFetchAll(() => sb.from('firm_expenses').select('id,vendor_id,amount,expense_date').not('vendor_id', 'is', null).order('id'))
+    ]);
+    const spend = {}; const Y = String(new Date().getFullYear());
+    exps.forEach(e => { const o = spend[e.vendor_id] || (spend[e.vendor_id] = { n: 0, ytd: 0 }); o.n++; if (String(e.expense_date).startsWith(Y)) o.ytd += parseFloat(e.amount) || 0; });
+    window._fv = { rows: vendors, spend };
+  } catch (e) {
+    container.innerHTML = pageShell('Vendors (Firm)', '', '', `<div class="alert alert-red" style="margin:28px">The vendors could not be loaded: ${esc(e.message || String(e))}</div>`);
+    return;
+  }
+  fvDraw();
+}
+function fvDraw() {
+  const container = document.getElementById('screen-container'); if (!container || STATE.currentScreen !== 'firmvendors') return;
+  const { rows, spend } = window._fv, Y = new Date().getFullYear();
+  const body = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Vendor</th><th>Contact</th><th>Email / Phone</th><th style="text-align:right">Paid in ${Y}</th><th></th></tr></thead><tbody>` +
+    rows.map(v => { const s = spend[v.id] || { n: 0, ytd: 0 };
+      return `<tr><td style="font-weight:600">${esc(v.company_name)}${v.is_active === false ? ' <span style="font-size:11px;color:var(--muted)">(inactive)</span>' : ''}${v.notes ? `<div style="font-size:11px;color:var(--muted);font-weight:400">${esc(v.notes)}</div>` : ''}</td>` +
+        `<td>${esc(v.contact_name || '—')}</td><td style="font-size:12.5px">${esc(v.email || '')}${v.email && v.phone ? '<br>' : ''}${esc(v.phone || '')}${!v.email && !v.phone ? '—' : ''}</td>` +
+        `<td style="text-align:right;font-variant-numeric:tabular-nums">${s.n ? bizMoney(s.ytd) : '—'}</td>` +
+        `<td style="white-space:nowrap;text-align:right"><button class="btn btn-sm btn-outline" onclick="fvOpen('${esc(v.id)}')">Edit</button> <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="fvDelete('${esc(v.id)}')" aria-label="Delete">🗑</button></td></tr>`; }).join('') + `</tbody></table></div>`
+    : `<div class="empty" style="padding:40px 20px"><div class="empty-icon">🏪</div>No vendors yet. Click “+ Add Vendor” to add the first one.</div>`;
+  container.innerHTML = pageShell('Vendors (Firm)', 'The firm\'s own books', '<button class="btn btn-secondary" onclick="fvOpen()">+ Add Vendor</button>',
+    `<div class="card"><div class="card-body" style="padding:0;overflow-x:auto">${body}</div></div><div style="font-size:12px;color:var(--muted);margin-top:10px">Vendors the firm pays. Kept apart from client data.</div>`);
+}
+window.fvOpen = function (id) {
+  const v = id ? window._fv.rows.find(x => x.id === id) : null, val = k => v ? esc(v[k] || '') : '';
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'fv-modal-backdrop';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:520px"><div class="modal-header"><h3>${v ? '✏️ Edit vendor' : '🏪 Add vendor'}</h3><button class="modal-close" onclick="closeModal('fv-modal-backdrop')" aria-label="Close">×</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label for="fv-company">Company name *</label><input id="fv-company" type="text" value="${val('company_name')}"></div>
+      <div class="form-row"><div class="form-group"><label for="fv-contact">Contact person</label><input id="fv-contact" type="text" value="${val('contact_name')}"></div>
+        <div class="form-group"><label for="fv-phone">Phone</label><input id="fv-phone" type="tel" value="${val('phone')}"></div></div>
+      <div class="form-group"><label for="fv-email">Email</label><input id="fv-email" type="email" value="${val('email')}"></div>
+      <div class="form-group"><label for="fv-addr">Address</label><input id="fv-addr" type="text" value="${val('address_line1')}"></div>
+      <div class="form-row"><div class="form-group"><label for="fv-city">City</label><input id="fv-city" type="text" value="${val('city')}"></div>
+        <div class="form-group"><label for="fv-state">State</label><input id="fv-state" type="text" maxlength="2" value="${val('state')}"></div>
+        <div class="form-group"><label for="fv-zip">ZIP</label><input id="fv-zip" type="text" value="${val('zip')}"></div></div>
+      <div class="form-group"><label for="fv-notes">Notes</label><textarea id="fv-notes" rows="2">${val('notes')}</textarea></div>
+      <div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input id="fv-active" type="checkbox" ${!v || v.is_active !== false ? 'checked' : ''}> Active vendor</label></div>
+      <div class="modal-error" id="fv-error"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('fv-modal-backdrop')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button>
+      <button class="btn btn-primary" id="fv-save" onclick="fvSave(${v ? `'${esc(v.id)}'` : 'null'})">${v ? '💾 Save Changes' : '🏪 Save Vendor'}</button></div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('fv-modal-backdrop'); });
+  bd.querySelector('#fv-company').focus();
+};
+window.fvSave = async function (id) {
+  const $ = s => document.getElementById(s), err = $('fv-error'), btn = $('fv-save'), t = s => $(s).value.trim() || null;
+  const company = $('fv-company').value.trim();
+  if (!company) { err.textContent = 'Please enter the company name.'; return; }
+  const st = t('fv-state');
+  const row = { company_name: company, contact_name: t('fv-contact'), phone: t('fv-phone'), email: t('fv-email'), address_line1: t('fv-addr'), city: t('fv-city'), state: st ? st.toUpperCase() : null, zip: t('fv-zip'), notes: t('fv-notes'), is_active: $('fv-active').checked, updated_at: new Date().toISOString() };
+  btn.disabled = true;
+  const res = id ? await sb.from('firm_vendors').update(row).eq('id', id) : await sb.from('firm_vendors').insert(row);
+  if (res.error) { err.textContent = 'Could not save: ' + res.error.message; btn.disabled = false; return; }
+  closeModal('fv-modal-backdrop'); showToast(id ? 'Vendor updated.' : 'Vendor saved.');
+  renderFirmVendors(document.getElementById('screen-container'));
+};
+window.fvDelete = async function (id) {
+  const v = window._fv.rows.find(x => x.id === id), n = (window._fv.spend[id] || {}).n || 0;
+  if (!confirm(`Delete ${v ? v.company_name : 'this vendor'}?${n ? ` Its ${n} expense${n === 1 ? '' : 's'} will stay, just no longer linked to a vendor.` : ''}`)) return;
+  const { error } = await sb.from('firm_vendors').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  showToast('Vendor deleted.');
+  renderFirmVendors(document.getElementById('screen-container'));
+};
 
 // ── HOME ──
 async function renderBizHome(container) {
@@ -6554,7 +6740,7 @@ function bizChips(prefix, current, list) {
   return `<div class="tk-chips">${list.map(([k, l, n]) => `<button class="tk-chip${k === current ? ' active' : ''}" onclick="bizTrackSet('${prefix}','${k}')">${esc(l)}${n !== undefined ? ` (${n})` : ''}</button>`).join('')}</div>`;
 }
 window.bizTrackSet = function (prefix, key) {
-  if (prefix === 'cal') { calFilter(key); } else if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else if (prefix === 'fd') { window._fd.tab = key; fdDraw(); } else { window._btFilter = key; drawBillTracker(); }
+  if (prefix === 'fx') { fxSetFilter(key); } else if (prefix === 'cal') { calFilter(key); } else if (prefix === 'it') { window._itFilter = key; drawIncomeTracker(); } else if (prefix === 'fd') { window._fd.tab = key; fdDraw(); } else { window._btFilter = key; drawBillTracker(); }
 };
 function bizWhen(due, today) {
   if (!due) return '';
@@ -6595,12 +6781,13 @@ async function calLoad() {
   const today = new Date();
   const closeOk = staff && (c.y < today.getFullYear() || (c.y === today.getFullYear() && c.m <= today.getMonth()));
   const period = calIso(new Date(c.y, c.m - 1, 1));
-  const [bills, cols, tasks, finv, close] = await Promise.all([
+  const [bills, cols, tasks, finv, close, fbills] = await Promise.all([
     safe(scope(sb.from('expenses').select('id,client_id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('client_invoices').select('id,client_id,customer_name,total,due_date,status').eq('status', 'sent').not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('client_tasks').select('id,client_id,title,due_date').eq('completed', false).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('invoices').select('id,client_id,invoice_number,amount,due_date,status,paid_date').is('paid_date', null).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
-    closeOk ? sb.rpc('firm_close_queue', { p_period: period }).then(r => r.data || [], () => []) : Promise.resolve([])
+    closeOk ? sb.rpc('firm_close_queue', { p_period: period }).then(r => r.data || [], () => []) : Promise.resolve([]),
+    staffAll ? safe(sb.from('firm_expenses').select('id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to).limit(1000)) : Promise.resolve([])
   ]);
   const ok = r => !ids || ids.has(r.client_id);
   const items = [];
@@ -6609,12 +6796,14 @@ async function calLoad() {
   tasks.filter(ok).forEach(r => items.push({ k: 'task', cid: r.client_id, date: r.due_date, label: r.title || 'Task' }));
   finv.filter(r => ok(r) && !['paid', 'void'].includes(String(r.status || '').toLowerCase())).forEach(r => items.push({ k: 'firminv', cid: r.client_id, date: r.due_date, label: 'Invoice ' + (r.invoice_number || '') + ' from the firm', amt: Number(r.amount) || 0 }));
   (close || []).filter(r => (!cid || r.client_id === cid) && r.due_date).forEach(r => items.push({ k: 'close', cid: r.client_id, date: r.due_date, label: 'Close the books — ' + r.step }));
-  items.forEach(it => { it.client = names[it.cid] || ''; });
+  fbills.forEach(r => items.push({ k: 'bill', cid: '__firm', date: r.due_date, label: r.merchant || 'Bill', amt: Number(r.amount) || 0 }));
+  items.forEach(it => { it.client = it.cid === '__firm' ? 'Firm (own books)' : (names[it.cid] || ''); });
   items.sort((a, b) => a.date.localeCompare(b.date));
   c.items = items;
 }
 function calGo(i) {
   const it = (window._cal.list || [])[i]; if (!it) return;
+  if (it.cid === '__firm') { navigateTo('firmexpenses'); return; }
   const scr = it.k === 'bill' ? 'billtracker' : it.k === 'collect' ? 'incometracker' : (STATE.isStaff ? 'client-overview' : 'bizhome');
   if (STATE.isStaff) selectClientAndNavigate(it.cid, scr); else navigateTo(scr);
 }
