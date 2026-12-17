@@ -14119,7 +14119,8 @@ window.emailFirmInvoiceFlow = async function (billId) {
   bd.addEventListener('click', ev => { if (ev.target === bd) closeModal('em-inv'); });
   bd.querySelector('#em-send').onclick = async function () {
     this.disabled = true; this.textContent = 'Sending…';
-    const { data, error: e2 } = await sb.rpc('email_firm_invoice', { p_bill: billId, p_send: true });
+    let logo = null; try { const fp = await loadFirmProfile(); logo = (fp && fp.logo_data) || FIRM_LOGO_DATA; } catch (_) { logo = FIRM_LOGO_DATA; }
+    const { data, error: e2 } = await sb.rpc('email_firm_invoice', { p_bill: billId, p_send: true, p_logo: logo });
     if (e2) { bd.querySelector('#em-err').textContent = e2.message.replace(/^.*?:\s*/, ''); this.disabled = false; this.textContent = 'Send email'; return; }
     try { await sb.functions.invoke('send-client-emails'); } catch (_) {}
     closeModal('em-inv');

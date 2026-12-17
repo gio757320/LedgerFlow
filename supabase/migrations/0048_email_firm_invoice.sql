@@ -6,3 +6,10 @@
 --   total and "How to pay" lines from firm_profile.payments; the existing send-client-emails function delivers it (test redirect and
 --   the enabled switch still apply). Refuses void/paid invoices, clients with no email, firm records, and a second send within 1 minute.
 --   Works whether or not the client has a portal login or email alerts on (it is an explicit staff action).
+
+-- Dec 17 2026 (second part, applied via connector): designed invoice email.
+-- email_outbox.payload jsonb; email_firm_invoice(p_bill, p_send, p_logo) now also stores a structured payload
+--   (items, subtotal/discount/tax/total, pay methods, note, firm contact respecting the Firm Profile show_* switches, logo data URI
+--   validated as png/jpeg <450 KB, passed in by the browser). Edge function send-client-emails (v3) renders kind='invoice' rows
+--   with a branded HTML layout (logo attached inline via Resend content_id, amount-due box, services table, totals, "How to pay"),
+--   all other emails keep the old layout. Rendering errors are caught per email.
