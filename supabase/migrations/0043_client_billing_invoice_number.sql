@@ -1,0 +1,2 @@
+-- Applied via the Supabase connector. Firm charges get invoice_number (INV-YYNNN, running number per year)
+-- by a before-insert trigger; existing charges were numbered in creation order; unique index added.
