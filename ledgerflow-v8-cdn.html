@@ -13198,7 +13198,9 @@ async function renderAdminInvoices(container) {
                 <td style="text-align:right;padding-right:8px;white-space:nowrap;width:1%">
                   <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap">
                     <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpreview" style="font-size:11px;padding:3px 8px">👁 Preview</button>
+                    <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billedit" style="font-size:11px;padding:3px 8px">✏️ Edit</button>
                     ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpaid" style="font-size:11px;padding:3px 8px;background:rgba(34,197,94,.1);color:var(--green);border-color:var(--green)">✓ Paid</button>` : ''}
+                  <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billdelete" style="font-size:11px;padding:3px 8px;color:var(--red);border-color:var(--red)">🗑</button>
                   </div>
                 </td>
               </tr>
@@ -13221,6 +13223,20 @@ async function renderAdminInvoices(container) {
       btn.addEventListener('click', () => {
         const bill = bills.find(b => b.id === btn.dataset.billId);
         if (bill) previewFirmCharge(bill, bill.clients);
+      });
+    });
+    main.querySelectorAll('[data-action="billedit"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bill = bills.find(b => b.id === btn.dataset.billId);
+        if (bill) openEditFirmChargeModal(bill, container);
+      });
+    });
+    main.querySelectorAll('[data-action="billdelete"]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Delete this firm charge? This cannot be undone.')) return;
+        const { error: delErr } = await sb.from('client_billing').delete().eq('id', btn.dataset.billId);
+        if (delErr) { alert('Error: ' + delErr.message); return; }
+        renderAdminInvoices(container);
       });
     });
   }
