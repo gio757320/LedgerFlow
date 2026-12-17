@@ -1,0 +1,4 @@
+-- Applied via the Supabase connector. Single-row table firm_profile (id boolean pk = true):
+-- firm name, legal name, EIN, payable_to, address, phone/email/website, socials_enabled + socials jsonb,
+-- payments jsonb [{method, handle, show}], invoice visibility toggles, invoice_note.
+-- RLS: firm staff read; only firm admins insert/update. Grants: authenticated select/insert/update; no anon, no delete.
