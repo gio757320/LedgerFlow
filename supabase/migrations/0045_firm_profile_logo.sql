@@ -1,0 +1,1 @@
+-- Applied via the Supabase connector. firm_profile.logo_data: the firm logo as a small png/jpeg data URI (< 600 KB), used on invoices and report printouts.

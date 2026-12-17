@@ -6638,7 +6638,7 @@ window.fxSave = async function (id) {
 };
 
 // ── Firm Profile (Dec 17 2026, migration 0044): the firm's basic info, used on invoices ──
-const FP_DEFAULT = { firm_name: 'Manrique & Associates LLC', payable_to: '', phone: '', email: '', website: 'manriqueassociates.com', street: '', city: '', state: '', zip: '', ein: '', socials_enabled: false, socials: [], payments: [], show_address: true, show_phone: true, show_email: true, show_ein: false, invoice_note: 'Please make payment by the due date shown above. Thank you for trusting Manrique & Associates LLC with your accounting needs.' };
+const FP_DEFAULT = { logo_data: null, firm_name: 'Manrique & Associates LLC', payable_to: '', phone: '', email: '', website: 'manriqueassociates.com', street: '', city: '', state: '', zip: '', ein: '', socials_enabled: false, socials: [], payments: [], show_address: true, show_phone: true, show_email: true, show_ein: false, invoice_note: 'Please make payment by the due date shown above. Thank you for trusting Manrique & Associates LLC with your accounting needs.' };
 async function loadFirmProfile(force) {
   if (window._firmProfile && !force) return window._firmProfile;
   try {
@@ -6653,6 +6653,7 @@ async function renderFirmProfile(container) {
   if (!STATE.isAdmin) { container.innerHTML = '<div class="alert alert-red" style="margin:28px">Only administrators can edit the firm profile.</div>'; return; }
   container.innerHTML = pageShell('Firm Profile', 'Your firm\'s basic information, used on invoices', '', '<div class="loading-block"><span class="spinner"></span> Loading…</div>');
   const p = await loadFirmProfile(true);
+  window._fpLogo = p.logo_data || null;
   window._fpEd = { socials: JSON.parse(JSON.stringify(p.socials || [])), payments: JSON.parse(JSON.stringify(p.payments || [])) };
   const v = k => esc(p[k] == null ? '' : p[k]);
   const chk = (k, label, hint) => `<label style="display:flex;gap:9px;align-items:flex-start;font-weight:500;font-size:13px;margin:6px 0"><input type="checkbox" id="fp-${k}" ${p[k] ? 'checked' : ''} style="margin-top:3px"><span>${label}${hint ? `<br><span style="font-weight:400;font-size:12px;color:var(--muted)">${hint}</span>` : ''}</span></label>`;
@@ -6660,6 +6661,17 @@ async function renderFirmProfile(container) {
   container.innerHTML = pageShell('Firm Profile', 'Your firm\'s basic information, used on invoices', '<button class="btn btn-primary" id="fp-save" onclick="fpSave()">💾 Save</button>', `
     <div style="display:grid;gap:16px;max-width:860px">
       <div class="card"><div class="card-h">🏢 Firm information</div><div class="card-body">
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border)">
+          <div style="width:150px;height:110px;border:1.5px dashed var(--border);border-radius:10px;display:flex;align-items:center;justify-content:center;background:#fff;overflow:hidden"><img id="fp-logo-img" alt="Firm logo" src="${esc(p.logo_data || FIRM_LOGO_DATA)}" style="max-width:100%;max-height:100%"></div>
+          <div style="min-width:0;flex:1 1 220px">
+            <div style="font-weight:700;font-size:14px">Firm logo</div>
+            <div id="fp-logo-note" style="font-size:12.5px;color:var(--muted);margin:2px 0 8px">${p.logo_data ? 'Your uploaded logo. It prints on invoices and reports.' : 'Using the standard Manrique and Associates logo. Upload a different one any time.'}</div>
+            <input type="file" id="fp-logo-file" accept="image/png,image/jpeg,image/webp" hidden onchange="fpLogoPick(this)">
+            <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('fp-logo-file').click()">⬆️ Upload logo</button>
+            <button type="button" class="btn btn-sm btn-outline" id="fp-logo-reset" onclick="fpLogoReset()" ${p.logo_data ? '' : 'hidden'}>Use the standard logo</button>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:6px">PNG, JPG or WebP. A square or wide logo with a white or clear background works best. Remember to click Save.</div>
+          </div>
+        </div>
         <div class="form-row">${fld('firm_name', 'Firm name (shown on invoices)', 'Manrique &amp; Associates LLC')}${fld('legal_name', 'Legal name', 'As registered')}</div>
         <div class="form-row">${fld('ein', 'EIN', '00-0000000')}${fld('payable_to', 'Payable to (name on payments)', 'e.g. Giovanny Manrique')}</div>
       </div></div>
@@ -6715,6 +6727,39 @@ document.addEventListener('click', e => {
   const d = e.target.closest && e.target.closest('.fp-del'); if (!d || !window._fpEd) return;
   const r = d.closest('.fp-row'); window._fpEd[r.dataset.kind].splice(+r.dataset.i, 1); fpDraw();
 });
+window.fpLogoPick = function (inp) {
+  const f = inp.files && inp.files[0]; if (!f) return;
+  const err = document.getElementById('fp-error'); err.textContent = '';
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { err.textContent = 'Please choose a PNG, JPG or WebP image.'; inp.value = ''; return; }
+  if (f.size > 8 * 1024 * 1024) { err.textContent = 'That image is too large (over 8 MB).'; inp.value = ''; return; }
+  const url = URL.createObjectURL(f), img = new Image();
+  img.onload = () => {
+    let w = img.naturalWidth, hgt = img.naturalHeight, out = null;
+    const keepAlpha = f.type !== 'image/jpeg';
+    for (const maxW of [600, 420, 300]) {
+      const s = Math.min(1, maxW / w), cw = Math.round(w * s), ch = Math.round(hgt * s);
+      const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+      const cx = cv.getContext('2d'); if (!keepAlpha) { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cw, ch); }
+      cx.drawImage(img, 0, 0, cw, ch);
+      out = keepAlpha ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.9);
+      if (out.length < 450000) break;
+    }
+    URL.revokeObjectURL(url);
+    if (!out || out.length >= 590000) { err.textContent = 'That logo is too detailed to store. Try a simpler or smaller image.'; return; }
+    window._fpLogo = out;
+    document.getElementById('fp-logo-img').src = out;
+    document.getElementById('fp-logo-note').textContent = 'New logo ready. Click Save to use it on invoices and reports.';
+    document.getElementById('fp-logo-reset').hidden = false;
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); err.textContent = 'That image could not be read.'; };
+  img.src = url; inp.value = '';
+};
+window.fpLogoReset = function () {
+  window._fpLogo = null;
+  document.getElementById('fp-logo-img').src = FIRM_LOGO_DATA;
+  document.getElementById('fp-logo-note').textContent = 'Using the standard Manrique and Associates logo. Click Save to confirm.';
+  document.getElementById('fp-logo-reset').hidden = true;
+};
 window.fpAdd = function (kind) { window._fpEd[kind].push({ show: true }); fpDraw(); const a = document.querySelectorAll(`.fp-row[data-kind="${kind}"] .fp-a`); if (a.length) a[a.length - 1].focus(); };
 window.fpSave = async function () {
   const g = k => { const el = document.getElementById('fp-' + k); return el.type === 'checkbox' ? el.checked : (el.value.trim() || null); };
@@ -6724,7 +6769,7 @@ window.fpSave = async function () {
   if (!g('firm_name')) { err.textContent = 'Please type the firm name.'; return; }
   if (pay.some(r => !r.method)) { err.textContent = 'Every payment method needs a name (Zelle, PayPal, Check…).'; return; }
   if (soc.some(r => !r.network)) { err.textContent = 'Every social page needs a name (Facebook, Instagram…).'; return; }
-  const row = { id: true, firm_name: g('firm_name'), legal_name: g('legal_name'), ein: g('ein'), payable_to: g('payable_to'), street: g('street'), city: g('city'), state: g('state'), zip: g('zip'), phone: g('phone'), email: g('email'), website: g('website'),
+  const row = { id: true, logo_data: window._fpLogo || null, firm_name: g('firm_name'), legal_name: g('legal_name'), ein: g('ein'), payable_to: g('payable_to'), street: g('street'), city: g('city'), state: g('state'), zip: g('zip'), phone: g('phone'), email: g('email'), website: g('website'),
     socials_enabled: g('socials_enabled'), socials: soc, payments: pay, show_address: g('show_address'), show_phone: g('show_phone'), show_email: g('show_email'), show_ein: g('show_ein'), invoice_note: g('invoice_note'), updated_at: new Date().toISOString(), updated_by: STATE.user?.id || null };
   err.textContent = ''; btn.disabled = true;
   const { error } = await sb.from('firm_profile').upsert(row, { onConflict: 'id' });
@@ -14099,7 +14144,7 @@ async function previewFirmCharge(bill, client) {
   <div class="rule"></div>
   <div class="top">
     <div>
-      <img class="logo" src="${FIRM_LOGO_DATA}" alt="${esc(fp.firm_name)}">
+      <img class="logo" src="${esc(fp.logo_data || FIRM_LOGO_DATA)}" alt="${esc(fp.firm_name)}">
       <div class="contact">${[fp.show_address && fp.street ? esc(fp.street) : '', fp.show_address && (fp.city || fp.state || fp.zip) ? esc([fp.city, [fp.state, fp.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')) : '', fp.show_phone && fp.phone ? esc(fp.phone) : '', fp.show_email && fp.email ? esc(fp.email) : '', fp.show_ein && fp.ein ? 'EIN ' + esc(fp.ein) : ''].filter(Boolean).join('<br>')}</div>
     </div>
     <div class="pay">
@@ -14677,7 +14722,7 @@ function rptHeader(title, client, dates) {
   <div id="print-letterhead">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
       <div style="display:flex;align-items:center;gap:14px">
-        <img src="${FIRM_LOGO_DATA}" alt="Manrique and Associates LLC" style="height:74px;width:auto;display:block">
+        <img src="${esc((window._firmProfile && window._firmProfile.logo_data) || FIRM_LOGO_DATA)}" alt="Firm logo" style="height:74px;max-width:220px;object-fit:contain;display:block">
         <div style="font-size:11px;color:#555;line-height:1.5">Accounting &amp; Tax Services<br>${esc((window._firmProfile && window._firmProfile.website) || 'manriqueassociates.com')}</div>
       </div>
       <div style="text-align:right;font-size:11px;color:#555">
