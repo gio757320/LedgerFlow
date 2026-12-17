@@ -3855,7 +3855,9 @@ async function renderClientPortalDashboard(container) {
       const due = b.due_date ? new Date(b.due_date + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' }) : '';
       return `<div style="display:flex;align-items:center;gap:14px;padding:13px 18px;border-bottom:1px solid #f0f0eb">
         <div style="flex:1;min-width:0">
-          <div style="font-weight:600;font-size:13.5px;color:#1a2535">${esc(b.description)}</div>
+          ${Array.isArray(b.line_items) && b.line_items.length > 1
+            ? b.line_items.map(l => `<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#1a2535;padding:1px 0"><span style="font-weight:600">${esc(l.description)}${(l.qty || 1) != 1 ? ` <span style="font-weight:400;color:#6b7a8f">× ${esc(l.qty)}</span>` : ''}</span><span style="font-variant-numeric:tabular-nums;color:#6b7a8f">$${((l.qty || 0) * (l.price || 0)).toFixed(2)}</span></div>`).join('')
+            : `<div style="font-weight:600;font-size:13.5px;color:#1a2535">${esc(b.description)}</div>`}
           ${b.notes ? `<div style="font-size:12px;color:#6b7a8f;margin-top:2px">${esc(b.notes)}</div>` : ''}
           ${due ? `<div style="font-size:11px;color:#6b7a8f;margin-top:3px">Due ${due}</div>` : ''}
         </div>
@@ -13769,6 +13771,64 @@ function openNewAdminInvoiceModal() {
   });
 }
 
+// ── Firm charge line items (Dec 17 2026, migration 0042): several services on one charge ──
+function fcMoney(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function fcCleanLines(lines) {
+  return (lines || []).map(l => ({ service_id: l.service_id || null, description: String(l.description || '').trim(), qty: parseFloat(l.qty) || 0, price: parseFloat(l.price) || 0 }))
+    .filter(l => l.description || l.price);
+}
+function fcTotal(lines) { return Math.round((lines || []).reduce((s, l) => s + (parseFloat(l.qty) || 0) * (parseFloat(l.price) || 0), 0) * 100) / 100; }
+function fcSummary(lines) { const t = lines.map(l => l.description).join(' · '); return t.length > 240 ? t.slice(0, 237) + '…' : t; }
+// Builds the editor inside `root`. Returns { get(): cleaned lines }.
+async function fcLineEditor(root, initial) {
+  let svcs = [];
+  try { svcs = await bizFetchAll(() => sb.from('firm_services').select('id,name,category,description,price,unit').eq('is_active', true).order('category').order('name').order('id')); } catch (_) {}
+  const by = {}; svcs.forEach(s => { (by[s.category || 'Other'] = by[s.category || 'Other'] || []).push(s); });
+  const opts = '<option value="">— Type it myself —</option>' + Object.keys(by).sort().map(k => `<optgroup label="${esc(k)}">${by[k].map(s => `<option value="${esc(s.id)}">${esc(s.name)}${parseFloat(s.price) > 0 ? ' — ' + fcMoney(s.price) : ''}</option>`).join('')}</optgroup>`).join('');
+  const rows = (initial && initial.length ? initial : [{ qty: 1 }]).map(l => ({ service_id: l.service_id || '', description: l.description || '', qty: l.qty == null ? 1 : l.qty, price: l.price == null ? '' : l.price }));
+  function draw() {
+    root.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px">` + rows.map((r, i) => `
+      <div class="fcl-row" data-i="${i}" style="border:1.5px solid var(--border);border-radius:10px;padding:10px;display:grid;gap:8px;background:var(--surface)">
+        <select class="fcl-svc" aria-label="Service from your list">${opts.replace(`value="${esc(r.service_id)}"`, `value="${esc(r.service_id)}" selected`)}</select>
+        <input class="fcl-desc" type="text" placeholder="Description (what the client sees)" value="${esc(r.description)}" autocomplete="off">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:11px;color:var(--muted)">Qty <input class="fcl-qty" type="number" min="0" step="any" value="${esc(r.qty)}" style="width:68px;margin-left:4px"></label>
+          <label style="font-size:11px;color:var(--muted)">Price ($) <input class="fcl-price" type="number" min="0" step="0.01" value="${esc(r.price)}" style="width:104px;margin-left:4px"></label>
+          <span class="fcl-line" style="font-size:13px;font-weight:600;margin-left:auto;font-variant-numeric:tabular-nums">${fcMoney((parseFloat(r.qty) || 0) * (parseFloat(r.price) || 0))}</span>
+          ${rows.length > 1 ? `<button type="button" class="btn btn-sm btn-outline fcl-del" style="color:var(--red)" aria-label="Remove this service">✕</button>` : ''}
+        </div>
+      </div>`).join('') + `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn btn-sm btn-outline fcl-add">+ Add another service</button>
+        <div style="font-size:15px;font-weight:800">Total <span class="fcl-total" style="font-variant-numeric:tabular-nums">${fcMoney(fcTotal(rows))}</span></div>
+      </div></div>`;
+  }
+  function refreshTotals() {
+    root.querySelectorAll('.fcl-row').forEach(el => { const r = rows[+el.dataset.i]; el.querySelector('.fcl-line').textContent = fcMoney((parseFloat(r.qty) || 0) * (parseFloat(r.price) || 0)); });
+    root.querySelector('.fcl-total').textContent = fcMoney(fcTotal(rows));
+  }
+  root.addEventListener('input', e => {
+    const el = e.target.closest('.fcl-row'); if (!el) return; const r = rows[+el.dataset.i];
+    if (e.target.classList.contains('fcl-desc')) r.description = e.target.value;
+    if (e.target.classList.contains('fcl-qty')) r.qty = e.target.value;
+    if (e.target.classList.contains('fcl-price')) r.price = e.target.value;
+    refreshTotals();
+  });
+  root.addEventListener('change', e => {
+    if (!e.target.classList.contains('fcl-svc')) return;
+    const el = e.target.closest('.fcl-row'), r = rows[+el.dataset.i], s = svcs.find(x => x.id === e.target.value);
+    r.service_id = e.target.value || '';
+    if (s) { r.description = s.description ? `${s.name} — ${s.description}` : s.name; if (parseFloat(s.price) > 0) r.price = parseFloat(s.price); if (!parseFloat(r.qty)) r.qty = 1; }
+    draw();
+  });
+  root.addEventListener('click', e => {
+    if (e.target.closest('.fcl-add')) { rows.push({ service_id: '', description: '', qty: 1, price: '' }); draw(); const d = root.querySelectorAll('.fcl-desc'); d[d.length - 1].focus(); }
+    const del = e.target.closest('.fcl-del'); if (del) { rows.splice(+del.closest('.fcl-row').dataset.i, 1); draw(); }
+  });
+  draw();
+  return { get: () => fcCleanLines(rows), noServices: !svcs.length };
+}
+
 // ── Firm Charge Modal (adds to client_billing) ───────────
 function openNewFirmChargeModal() {
   const bd = document.createElement('div');
@@ -13778,7 +13838,7 @@ function openNewFirmChargeModal() {
   const due30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   const clientName = (STATE.clientRows || []).find(c => c.id === STATE.selectedClientId)?.full_name || 'this client';
   bd.innerHTML = `
-    <div class="modal" role="dialog" style="max-width:460px">
+    <div class="modal" role="dialog" style="max-width:600px">
       <div class="modal-header">
         <h3>New Firm Charge</h3>
         <button class="modal-close" onclick="closeModal('new-firm-charge-backdrop')" aria-label="Close">×</button>
@@ -13792,22 +13852,12 @@ function openNewFirmChargeModal() {
           </select>
         </div>
         <div class="form-group">
-          <label for="nfc-service">Service from your list <span style="font-weight:400;color:var(--muted)">(optional, fills in the description and price)</span></label>
-          <select id="nfc-service"><option value="">Loading services…</option></select>
+          <label>Services *</label>
+          <div id="nfc-lines" style="font-size:13px;color:var(--muted)">Loading…</div>
         </div>
         <div class="form-group">
-          <label for="nfc-desc">Description *</label>
-          <input id="nfc-desc" type="text" placeholder="e.g. Tax preparation — 2025 returns" autocomplete="off">
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="nfc-amount">Amount ($) *</label>
-            <input id="nfc-amount" type="number" min="0" step="0.01" placeholder="0.00">
-          </div>
-          <div class="form-group">
-            <label for="nfc-due">Due Date</label>
-            <input id="nfc-due" type="date" value="${due30}">
-          </div>
+          <label for="nfc-due">Due Date</label>
+          <input id="nfc-due" type="date" value="${due30}">
         </div>
         <div class="form-group">
           <label for="nfc-status">Status</label>
@@ -13827,30 +13877,21 @@ function openNewFirmChargeModal() {
   document.body.appendChild(bd);
   bd.addEventListener('click', e => { if (e.target === bd) closeModal('new-firm-charge-backdrop'); });
 
-  // Service picker: fills the description and the default price (both can still be changed)
-  (async () => {
-    const sel = bd.querySelector('#nfc-service'); let svcs = [];
-    try { svcs = (await bizFetchAll(() => sb.from('firm_services').select('id,name,category,description,price,unit').eq('is_active', true).order('category').order('name').order('id'))); } catch (_) {}
-    if (!svcs.length) { sel.innerHTML = '<option value="">(No services yet. Add them in Services (Firm).)</option>'; return; }
-    const by = {}; svcs.forEach(s => { (by[s.category || 'Other'] = by[s.category || 'Other'] || []).push(s); });
-    sel.innerHTML = '<option value="">— Type it myself —</option>' + Object.keys(by).sort().map(k => `<optgroup label="${esc(k)}">${by[k].map(s => `<option value="${esc(s.id)}">${esc(s.name)}${parseFloat(s.price) > 0 ? ' — ' + bizMoney(parseFloat(s.price)) : ''}</option>`).join('')}</optgroup>`).join('');
-    sel.addEventListener('change', () => {
-      const s = svcs.find(x => x.id === sel.value); if (!s) return;
-      bd.querySelector('#nfc-desc').value = s.description ? `${s.name} — ${s.description}` : s.name;
-      if (parseFloat(s.price) > 0) bd.querySelector('#nfc-amount').value = parseFloat(s.price);
-    });
-  })();
+  let nfcEd = null;
+  fcLineEditor(bd.querySelector('#nfc-lines'), null).then(ed => { nfcEd = ed; });
 
   bd.querySelector('#nfc-save').addEventListener('click', async () => {
-    const amount  = parseFloat(bd.querySelector('#nfc-amount').value) || 0;
-    const desc    = bd.querySelector('#nfc-desc').value.trim();
+    const lines   = nfcEd ? nfcEd.get() : [];
+    const amount  = fcTotal(lines);
+    const desc    = fcSummary(lines);
     const due     = bd.querySelector('#nfc-due').value.trim();
     const status  = bd.querySelector('#nfc-status').value;
     const errEl   = bd.querySelector('#nfc-error');
 
     const clientId = bd.querySelector('#nfc-client').value;
     if (!clientId) { errEl.textContent = 'Please choose the client.'; return; }
-    if (!desc) { errEl.textContent = 'Description is required.'; return; }
+    if (!lines.length || lines.some(l => !l.description)) { errEl.textContent = 'Every service needs a description.'; return; }
+    if (lines.some(l => l.qty <= 0 || l.price <= 0)) { errEl.textContent = 'Every service needs a quantity and a price above zero.'; return; }
     if (!amount || amount <= 0) { errEl.textContent = 'Enter a valid amount.'; return; }
 
     const saveBtn = bd.querySelector('#nfc-save');
@@ -13860,6 +13901,7 @@ function openNewFirmChargeModal() {
       client_id:   clientId,
       description: desc,
       amount,
+      line_items:  lines,
       due_date:    due || null,
       status,
     };
@@ -13951,8 +13993,13 @@ function previewFirmCharge(bill, client) {
   </div>
 
   <div class="charge-box">
-    <div class="charge-desc">${esc(bill.description || 'Professional Services')}</div>
-    <div style="font-size:13px;color:#555;margin-bottom:12px">Professional accounting &amp; bookkeeping services</div>
+    ${Array.isArray(bill.line_items) && bill.line_items.length ? `
+    <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:14px">
+      <thead><tr style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#888;text-align:left">
+        <th style="padding:6px 0;border-bottom:1px solid #ddd">Service</th><th style="padding:6px 8px;border-bottom:1px solid #ddd;text-align:right">Qty</th><th style="padding:6px 8px;border-bottom:1px solid #ddd;text-align:right">Price</th><th style="padding:6px 0;border-bottom:1px solid #ddd;text-align:right">Amount</th></tr></thead>
+      <tbody>${bill.line_items.map(l => `<tr><td style="padding:8px 0;border-bottom:1px solid #eee">${esc(l.description)}</td><td style="padding:8px;border-bottom:1px solid #eee;text-align:right">${esc(l.qty)}</td><td style="padding:8px;border-bottom:1px solid #eee;text-align:right">${fmtMoney(l.price)}</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right;font-weight:600">${fmtMoney((l.qty || 0) * (l.price || 0))}</td></tr>`).join('')}</tbody>
+    </table>` : `<div class="charge-desc">${esc(bill.description || 'Professional Services')}</div>
+    <div style="font-size:13px;color:#555;margin-bottom:12px">Professional accounting &amp; bookkeeping services</div>`}
     <div class="charge-total">
       <span>Amount Due</span>
       <span>${fmtMoney(bill.amount)}</span>
@@ -14001,25 +14048,19 @@ function openEditFirmChargeModal(bill, container) {
   bd.className = 'modal-backdrop';
   bd.id = 'edit-firm-charge-backdrop';
   bd.innerHTML = `
-    <div class="modal" role="dialog" style="max-width:460px">
+    <div class="modal" role="dialog" style="max-width:600px">
       <div class="modal-header">
         <h3>Edit Firm Charge</h3>
         <button class="modal-close" onclick="closeModal('edit-firm-charge-backdrop')" aria-label="Close">×</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
-          <label for="efc-desc">Description *</label>
-          <input id="efc-desc" type="text" value="${esc(bill.description || '')}" autocomplete="off">
+          <label>Services *</label>
+          <div id="efc-lines" style="font-size:13px;color:var(--muted)">Loading…</div>
         </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="efc-amount">Amount ($) *</label>
-            <input id="efc-amount" type="number" min="0" step="0.01" value="${esc(bill.amount || '')}">
-          </div>
-          <div class="form-group">
-            <label for="efc-due">Due Date</label>
-            <input id="efc-due" type="date" value="${esc(bill.due_date || '')}">
-          </div>
+        <div class="form-group">
+          <label for="efc-due">Due Date</label>
+          <input id="efc-due" type="date" value="${esc(bill.due_date || '')}">
         </div>
         <div class="form-group">
           <label for="efc-status">Status</label>
@@ -14040,20 +14081,26 @@ function openEditFirmChargeModal(bill, container) {
   document.body.appendChild(bd);
   bd.addEventListener('click', e => { if (e.target === bd) closeModal('edit-firm-charge-backdrop'); });
 
+  let efcEd = null;
+  const startLines = Array.isArray(bill.line_items) && bill.line_items.length ? bill.line_items : [{ description: bill.description || '', qty: 1, price: bill.amount }];
+  fcLineEditor(bd.querySelector('#efc-lines'), startLines).then(ed => { efcEd = ed; });
+
   bd.querySelector('#efc-save').addEventListener('click', async () => {
-    const amount = parseFloat(bd.querySelector('#efc-amount').value) || 0;
-    const desc   = bd.querySelector('#efc-desc').value.trim();
+    const lines  = efcEd ? efcEd.get() : [];
+    const amount = fcTotal(lines);
+    const desc   = fcSummary(lines);
     const due    = bd.querySelector('#efc-due').value.trim();
     const status = bd.querySelector('#efc-status').value;
     const errEl  = bd.querySelector('#efc-error');
 
-    if (!desc)   { errEl.textContent = 'Description is required.'; return; }
+    if (!lines.length || lines.some(l => !l.description)) { errEl.textContent = 'Every service needs a description.'; return; }
+    if (lines.some(l => l.qty <= 0 || l.price <= 0)) { errEl.textContent = 'Every service needs a quantity and a price above zero.'; return; }
     if (!amount) { errEl.textContent = 'Enter a valid amount.'; return; }
 
     const saveBtn = bd.querySelector('#efc-save');
     saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
 
-    const payload = { description: desc, amount, due_date: due || null, status };
+    const payload = { description: desc, amount, line_items: lines, due_date: due || null, status };
     if (status === 'paid' && bill.status !== 'paid') payload.paid_at = new Date().toISOString();
     if (status !== 'paid') payload.paid_at = null;
 
