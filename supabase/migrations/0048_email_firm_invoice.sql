@@ -1,0 +1,8 @@
+-- Applied via the Supabase connector (Dec 17 2026). Documentation stub.
+-- client_billing.last_emailed_at.
+-- email_firm_invoice(p_bill uuid, p_send boolean default false): firm staff only (security definer, execute for authenticated only).
+--   p_send=false -> returns who it would go to + email settings state (enabled, test_redirect), last emailed time.
+--   p_send=true  -> queues one row in email_outbox (kind 'invoice') with invoice number, due date, services, subtotal/discount/tax,
+--   total and "How to pay" lines from firm_profile.payments; the existing send-client-emails function delivers it (test redirect and
+--   the enabled switch still apply). Refuses void/paid invoices, clients with no email, firm records, and a second send within 1 minute.
+--   Works whether or not the client has a portal login or email alerts on (it is an explicit staff action).

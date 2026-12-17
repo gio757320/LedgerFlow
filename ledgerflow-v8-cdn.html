@@ -13248,6 +13248,7 @@ async function renderAdminInvoices(container) {
                   <td style="text-align:right;width:1%;white-space:nowrap">
                     <div style="display:flex;gap:6px;justify-content:flex-end;align-items:center">
                       ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpaid" style="font-size:11px;padding:3px 8px;background:rgba(34,197,94,.1);color:var(--green);border-color:var(--green)">✓ Paid</button>` : ''}
+                      ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billemail" title="${b.last_emailed_at ? 'Last emailed ' + esc(new Date(b.last_emailed_at).toLocaleDateString('en-US')) : 'Email this invoice to the client'}" style="font-size:11px;padding:3px 8px">✉ ${b.last_emailed_at ? 'Re-send' : 'Email'}</button>` : ''}
                       <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpreview" style="font-size:11px;padding:3px 8px">👁 Preview</button>
                       <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billedit" style="font-size:11px;padding:3px 8px">✏️ Edit</button>
                       <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billdelete" style="font-size:11px;padding:3px 8px;color:var(--red);border-color:var(--red)">🗑</button>
@@ -13424,6 +13425,7 @@ async function renderAdminInvoices(container) {
                 <td>${statusBadge(b.status, { unpaid: 'badge-red', paid: 'badge-green', void: 'badge-grey' })}</td>
                 <td style="text-align:right;padding-right:8px;white-space:nowrap;width:1%">
                   <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap">
+                    ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billemail" title="${b.last_emailed_at ? 'Last emailed ' + esc(new Date(b.last_emailed_at).toLocaleDateString('en-US')) : 'Email this invoice to the client'}" style="font-size:11px;padding:3px 8px">✉ ${b.last_emailed_at ? 'Re-send' : 'Email'}</button>` : ''}
                     <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpreview" style="font-size:11px;padding:3px 8px">👁 Preview</button>
                     <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billedit" style="font-size:11px;padding:3px 8px">✏️ Edit</button>
                     ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpaid" style="font-size:11px;padding:3px 8px;background:rgba(34,197,94,.1);color:var(--green);border-color:var(--green)">✓ Paid</button>` : ''}
@@ -14096,6 +14098,36 @@ async function fcLineEditor(root, initial, initialAdj) {
     adj: () => { const v = parseFloat(adjS.value) || 0; return { discount_type: adjS.type && v > 0 ? adjS.type : null, discount_value: adjS.type && v > 0 ? v : 0, tax_rate: parseFloat(adjS.tax) || 0 }; } };
 }
 
+// ── Email a firm invoice to the client (migration 0048) ──────────────
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-action="billemail"]');
+  if (b && b.dataset.billId) emailFirmInvoiceFlow(b.dataset.billId);
+});
+window.emailFirmInvoiceFlow = async function (billId) {
+  closeModal('em-inv');
+  const { data: info, error } = await sb.rpc('email_firm_invoice', { p_bill: billId, p_send: false });
+  if (error) { showToast(error.message.replace(/^.*?:\s*/, ''), 'red'); return; }
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'em-inv'; bd.style.zIndex = '2100';
+  const test = info.test_redirect ? `<div class="alert alert-gold" style="margin-top:10px;font-size:13px">Test mode is on: this email will go to <b>${esc(info.test_redirect)}</b> instead of the client.</div>` : '';
+  const off = !info.enabled ? `<div class="alert alert-red" style="margin-top:10px;font-size:13px">Client emails are switched off right now, so this would not be delivered. Turn on the "Send client emails" switch in your email settings first.</div>` : '';
+  const last = info.last_emailed_at ? `<div style="font-size:12px;color:var(--muted);margin-top:8px">Last emailed ${esc(new Date(info.last_emailed_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}.</div>` : '';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:480px"><div class="modal-header"><h3>✉ Email invoice</h3><button class="modal-close" onclick="closeModal('em-inv')" aria-label="Close">×</button></div>
+    <div class="modal-body"><p style="margin:0;font-size:14px">Send invoice <b>${esc(info.invoice_number || '')}</b> (${esc(fcMoney(info.total))}) to <b>${esc(info.name)}</b> at <b>${esc(info.to)}</b>?</p>
+    <p style="margin:8px 0 0;font-size:12.5px;color:var(--muted)">The email lists the services, the total, the due date and how to pay (from your Firm Profile).</p>${test}${off}${last}<div class="modal-error" id="em-err"></div></div>
+    <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('em-inv')">Cancel</button><button class="btn btn-primary" id="em-send" ${info.enabled ? '' : 'disabled'}>Send email</button></div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', ev => { if (ev.target === bd) closeModal('em-inv'); });
+  bd.querySelector('#em-send').onclick = async function () {
+    this.disabled = true; this.textContent = 'Sending…';
+    const { data, error: e2 } = await sb.rpc('email_firm_invoice', { p_bill: billId, p_send: true });
+    if (e2) { bd.querySelector('#em-err').textContent = e2.message.replace(/^.*?:\s*/, ''); this.disabled = false; this.textContent = 'Send email'; return; }
+    try { await sb.functions.invoke('send-client-emails'); } catch (_) {}
+    closeModal('em-inv');
+    showToast(data && data.test_redirect ? `Sent to your test address (${data.test_redirect})` : `Invoice emailed to ${info.to}`, 'green');
+    const pv = document.getElementById('firm-charge-preview-backdrop'); if (pv) pv.remove();
+    renderAdminInvoices(document.getElementById('screen-container'));
+  };
+};
 // ── Recurring monthly firm billing (migration 0047) ──────────────────
 window.openRecurringManager = async function () {
   closeModal('rec-mgr');
@@ -14413,6 +14445,7 @@ async function previewFirmCharge(bill, client) {
       <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #e5e7eb;background:#f9fafb">
         <div style="font-weight:700;font-size:15px;color:#1a1a2e">📄 Charge Preview</div>
         <div style="display:flex;gap:10px;align-items:center">
+          ${bill.status === 'unpaid' ? `<button id="fcp-email" style="padding:7px 16px;border-radius:7px;border:1.5px solid #4f63d2;background:none;color:#4f63d2;font-size:13px;font-weight:600;cursor:pointer">✉ Email to client</button>` : ''}
           <button id="fcp-print" style="padding:7px 16px;border-radius:7px;border:1.5px solid #d4a843;background:none;color:#b45309;font-size:13px;font-weight:600;cursor:pointer">🖨 Print / Save PDF</button>
           <button onclick="document.getElementById('firm-charge-preview-backdrop').remove()" style="font-size:20px;color:#9ca3af;background:none;border:none;cursor:pointer;line-height:1">✕</button>
         </div>
@@ -14426,6 +14459,7 @@ async function previewFirmCharge(bill, client) {
   frame.onload = () => {
     bd.querySelector('#fcp-print').onclick = () => { frame.contentWindow.focus(); frame.contentWindow.print(); };
   };
+  const em = bd.querySelector('#fcp-email'); if (em) em.onclick = () => emailFirmInvoiceFlow(bill.id);
   frame.srcdoc = html;
 }
 
