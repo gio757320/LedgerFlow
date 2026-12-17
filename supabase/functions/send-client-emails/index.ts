@@ -59,10 +59,39 @@ ${pl.note ? `<tr><td style="padding:12px 32px 4px"><p style="margin:0;font-size:
   return { text, html, attachments: logo.att ? [logo.att] : undefined };
 }
 
+// ── Branded layout for the automatic client emails (messages, letters, bill/invoice reminders, checklist) ──
+// The logo is the one uploaded in Firm Profile (firm_profile.logo_data); with none uploaded the firm name is shown as text.
+const KIND_LABEL: Record<string, string> = { message: 'New message', letter: 'Action needed', bills: 'Payment reminder', requests: 'Friendly reminder' };
+function renderBranded(row: any, portal: string, fp: any) {
+  const NAVY = '#14284b', TEAL = '#3f7a8c', LINE = '#e6e9ee', MUTE = '#6b7280', INK = '#1f2a37';
+  const firm = (fp && fp.firm_name) || 'Manrique & Associates LLC';
+  const first = String(row.to_name || '').trim().split(/\s+/)[0];
+  const lines: string[] = row.lines || [];
+  const logo = invoiceLogo({ logo: (fp && fp.logo_data) || '', firm });
+  const asList = row.kind === 'bills' || row.kind === 'requests';
+  const intro = lines[0] || '';
+  const rest = lines.slice(1);
+  const body = asList
+    ? `<p style="margin:0 0 12px;font-size:15px;line-height:1.55;color:${INK}">${esc(intro)}</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${LINE};border-radius:8px;border-collapse:separate;overflow:hidden">${rest.map((l, i) => `<tr style="background:${i % 2 ? '#ffffff' : '#f5f7fa'}"><td style="padding:10px 14px;font-size:14px;color:${INK}">${esc(l)}</td></tr>`).join('')}</table>`
+    : lines.map((l) => `<p style="margin:0 0 12px;font-size:15px;line-height:1.55;color:${INK}">${esc(l)}</p>`).join('');
+  const contact = [fp && fp.show_phone && fp.phone, fp && fp.show_email && fp.email, fp && fp.website].filter(Boolean).map(esc).join(' &nbsp;·&nbsp; ');
+  const html = `<!doctype html><html><body style="margin:0;background:#eef0f3;padding:24px 12px;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid ${LINE}">
+<tr><td style="background:${NAVY};height:8px;line-height:8px;font-size:0">&nbsp;</td></tr>
+<tr><td style="padding:26px 32px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="middle">${logo.tag}</td><td align="right" valign="middle"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${TEAL}">${esc(KIND_LABEL[row.kind] || 'Update')}</div></td></tr></table></td></tr>
+<tr><td style="padding:6px 32px 4px"><div style="font-size:21px;font-weight:700;color:${NAVY};line-height:1.25;margin-bottom:14px">${esc(row.subject || '')}</div><p style="margin:0 0 12px;font-size:16px;color:${INK}">Hi${first ? ' ' + esc(first) : ''},</p>${body}</td></tr>
+${row.button_text ? `<tr><td align="center" style="padding:10px 32px 24px"><a href="${esc(portal)}" style="background:${NAVY};color:#ffffff;text-decoration:none;padding:13px 28px;border-radius:6px;font-size:15px;font-weight:700;display:inline-block">${esc(row.button_text)}</a></td></tr>` : ''}
+<tr><td style="padding:8px 32px 26px"><div style="border-top:1px solid ${LINE};padding-top:16px;font-size:12.5px;line-height:1.6;color:${MUTE}"><b style="color:${INK}">${esc(firm)}</b>${contact ? `<br>${contact}` : ''}<br>This is an automated message. Please do not include sensitive information when replying.</div></td></tr>
+</table></body></html>`;
+  const text = [`Hi${first ? ' ' + first : ''},`, '', ...lines, '', row.button_text ? `${row.button_text}: ${portal}` : portal, '', `— ${firm}`, 'This is an automated message. Please do not include sensitive information when replying.'].join('\n');
+  return { text, html, attachments: logo.att ? [logo.att] : undefined };
+}
+
 Deno.serve(async () => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const { data: st } = await admin.from('email_settings').select('*').eq('id', 1).single();
   if (!st || !st.enabled) return json({ sent: 0, paused: true });
+  const { data: fp } = await admin.from('firm_profile').select('firm_name, website, phone, email, show_phone, show_email, logo_data').eq('id', true).maybeSingle();
   const key = Deno.env.get('RESEND_API_KEY');
   if (!key) return json({ sent: 0, error: 'RESEND_API_KEY is not set' });
 
@@ -91,7 +120,7 @@ Deno.serve(async () => {
         } catch (e) { pdfErr = String((e as Error).message).slice(0, 200); }
         out = renderInvoice(row, st.portal_url, !!pdf);
         if (pdf) out.attachments = [...(out.attachments || []), pdf];
-      } else out = render(row, st.portal_url, st.from_name);
+      } else { try { out = renderBranded(row, st.portal_url, fp); } catch (_) { out = render(row, st.portal_url, st.from_name); } }
       const { text, html, attachments } = out;
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': row.id },
