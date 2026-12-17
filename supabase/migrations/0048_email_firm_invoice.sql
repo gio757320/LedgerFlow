@@ -13,3 +13,8 @@
 --   validated as png/jpeg <450 KB, passed in by the browser). Edge function send-client-emails (v3) renders kind='invoice' rows
 --   with a branded HTML layout (logo attached inline via Resend content_id, amount-due box, services table, totals, "How to pay"),
 --   all other emails keep the old layout. Rendering errors are caught per email.
+
+-- Dec 17 2026 (third part): PDF copy attached to the invoice email.
+-- Migration email_invoice_payload_client_info (applied via connector) added client_name, client_email, client_address and payable_to to the payload.
+-- send-client-emails (v4) builds the PDF with pdf-lib (lazy import from esm.sh, see invoicePdf.ts) and attaches it as <invoice number>.pdf.
+--   The PDF is optional: if it fails, the email is still sent and email_outbox.last_error says "sent without PDF: ...".

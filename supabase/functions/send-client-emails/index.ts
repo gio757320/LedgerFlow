@@ -28,7 +28,8 @@ function invoiceLogo(pl: any): { att: any | null; tag: string } {
   return { att: { filename: m[1] === 'png' ? 'logo.png' : 'logo.jpg', content: m[2], content_id: 'firmlogo' },
     tag: `<img src="cid:firmlogo" alt="${esc(pl.firm || '')}" height="64" style="display:block;height:64px;width:auto;max-width:220px;border:0">` };
 }
-function renderInvoice(row: any, portal: string) {
+const toB64 = (u: Uint8Array) => { let b = ''; for (let i = 0; i < u.length; i += 0x8000) b += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(b); };
+function renderInvoice(row: any, portal: string, hasPdf = false) {
   const pl = row.payload || {}; const first = String(row.to_name || '').trim().split(/\s+/)[0];
   const logo = invoiceLogo(pl); const items: any[] = pl.items || [];
   const NAVY = '#14284b', TEAL = '#3f7a8c', PINK = '#d6246e', LINE = '#e6e9ee', MUTE = '#6b7280', INK = '#1f2a37';
@@ -43,7 +44,7 @@ function renderInvoice(row: any, portal: string) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid ${LINE}">
 <tr><td style="background:${NAVY};height:8px;line-height:8px;font-size:0">&nbsp;</td></tr>
 <tr><td style="padding:26px 32px 18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="middle">${logo.tag}</td><td align="right" valign="middle"><div style="font-size:26px;font-weight:700;color:${TEAL};line-height:1">Invoice</div><div style="font-size:13px;color:${MUTE};margin-top:5px">${esc(pl.invoice_number || '')}</div></td></tr></table></td></tr>
-<tr><td style="padding:4px 32px 6px"><p style="margin:0 0 6px;font-size:16px;color:${INK}">Hi${first ? ' ' + esc(first) : ''},</p><p style="margin:0;font-size:14.5px;line-height:1.55;color:${INK}">Thank you for choosing ${esc(pl.firm || 'us')}. Here is your invoice for the services below.</p></td></tr>
+<tr><td style="padding:4px 32px 6px"><p style="margin:0 0 6px;font-size:16px;color:${INK}">Hi${first ? ' ' + esc(first) : ''},</p><p style="margin:0;font-size:14.5px;line-height:1.55;color:${INK}">Thank you for choosing ${esc(pl.firm || 'us')}. Here is your invoice for the services below.${hasPdf ? ' A PDF copy is attached for your records.' : ''}</p></td></tr>
 <tr><td style="padding:16px 32px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${LINE};border-radius:8px"><tr>
 <td style="padding:16px 18px" valign="top"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${MUTE}">Amount due</div><div style="font-size:32px;font-weight:700;color:${PINK};margin-top:4px">${money(pl.total)}</div></td>
 <td style="padding:16px 18px" valign="top" align="right"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${MUTE}">Due date</div><div style="font-size:16px;font-weight:700;color:${INK};margin-top:6px">${esc(pl.due || 'Upon receipt')}</div>${pl.issued ? `<div style="font-size:12px;color:${MUTE};margin-top:4px">Issued ${esc(pl.issued)}</div>` : ''}</td></tr></table></td></tr>
@@ -79,14 +80,25 @@ Deno.serve(async () => {
     if (!claimed || !claimed.length) continue;
     const to = st.test_redirect || row.to_email;
     try {
-      const out: any = (row.kind === 'invoice' && row.payload) ? renderInvoice(row, st.portal_url) : render(row, st.portal_url, st.from_name);
+      let pdfErr = '';
+      let out: any;
+      if (row.kind === 'invoice' && row.payload) {
+        let pdf: any = null;
+        try { // the PDF copy is optional: if anything goes wrong the email is still sent without it
+          const lib = await import('https://esm.sh/pdf-lib@1.17.1');
+          const { buildInvoicePdf } = await import('./invoicePdf.ts');
+          pdf = { filename: `${String(row.payload.invoice_number || 'Invoice').replace(/[^A-Za-z0-9._-]/g, '')}.pdf`, content: toB64(await buildInvoicePdf(lib, row.payload)) };
+        } catch (e) { pdfErr = String((e as Error).message).slice(0, 200); }
+        out = renderInvoice(row, st.portal_url, !!pdf);
+        if (pdf) out.attachments = [...(out.attachments || []), pdf];
+      } else out = render(row, st.portal_url, st.from_name);
       const { text, html, attachments } = out;
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': row.id },
         body: JSON.stringify({ from: `${st.from_name} <${st.from_email}>`, to: [to], reply_to: st.reply_to || undefined,
           subject: (st.test_redirect ? '[TEST] ' : '') + row.subject, text, html, attachments }),
       });
-      if (r.ok) { await admin.from('email_outbox').update({ sent_at: new Date().toISOString(), last_error: null }).eq('id', row.id); sent++; }
+      if (r.ok) { await admin.from('email_outbox').update({ sent_at: new Date().toISOString(), last_error: pdfErr ? `sent without PDF: ${pdfErr}` : null }).eq('id', row.id); sent++; }
       else { await admin.from('email_outbox').update({ last_error: `Resend ${r.status}: ${(await r.text()).slice(0, 300)}` }).eq('id', row.id); failed++; }
     } catch (e) {
       await admin.from('email_outbox').update({ last_error: String((e as Error).message).slice(0, 300) }).eq('id', row.id); failed++;
