@@ -2867,11 +2867,12 @@ function lfSigHtml(l) {
   if (l.status === 'void') return `<div style="border-top:1px solid #cdd5df;padding-top:12px;margin-top:6px;font-size:13px;color:#d94f4f">This letter was withdrawn${l.void_reason ? ': ' + esc(l.void_reason) : ''}.</div>`;
   return `<div style="border-top:1px solid #cdd5df;padding-top:12px;margin-top:6px;font-size:13px;color:#6b7a8f">Waiting for the client's signature.</div>`;
 }
-window.lfLetterPrint = function (id) {
+window.lfLetterPrint = async function (id) {
   const l = window._lfLetters[id]; if (!l) return;
   const w = window.open('', '_blank'); if (!w) { showToast('Please allow pop-ups to print or save as PDF', 'red'); return; }
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Engagement letter ${esc(l.tax_year)}</title><style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;padding:0 20px;color:#111;font-size:14px}</style></head><body>${lfLetterHtml(l.body)}${lfSigHtml(l)}</body></html>`);
-  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+  try { await loadFirmProfile(); } catch (_) {}
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Engagement letter ${esc(l.tax_year)}</title><style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;padding:0 20px;color:#111;font-size:14px}</style></head><body>${fpLetterhead()}${lfLetterHtml(l.body)}${lfSigHtml(l)}</body></html>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 500);
 };
 window.lfLetterView = function (id) {
   const l = window._lfLetters[id]; if (!l) return;
@@ -2978,6 +2979,7 @@ function tsHtml(sm) {
   const addr = (sm.address || '').split('\n').map(x => x.trim()).filter(Boolean);
   const d = new Date(sm.sent_at || Date.now());
   return `<div style="font-family:Georgia,'Times New Roman',serif;color:#1a2535;line-height:1.55">
+    ${fpLetterhead()}
     <p style="margin:0 0 14px;font-weight:700">Manrique &amp; Associates Llc</p>
     <p style="margin:0 0 14px">${esc(lfLongDate(d))}</p>
     <p style="margin:0 0 14px">${esc(sm.addressee)}${addr.map(a => '<br>' + esc(a)).join('')}</p>
@@ -2992,11 +2994,12 @@ function tsHtml(sm) {
       <p style="margin:0 0 14px">Please review this information. If anything is incorrect or has changed, send us a message so we can update your records.</p>` : ''}
     <p style="margin:0 0 14px">Sincerely</p><p style="margin:0 0 14px">${esc(sm.signer)}</p><p style="margin:0">Manrique and Associates Llc</p></div>`;
 }
-window.tsPrint = function (id) {
+window.tsPrint = async function (id) {
   const sm = window._lfSummaries[id]; if (!sm) return;
   const w = window.open('', '_blank'); if (!w) { showToast('Please allow pop-ups to print or save as PDF', 'red'); return; }
+  try { await loadFirmProfile(); } catch (_) {}
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(sm.tax_year)} tax summary</title><style>body{max-width:720px;margin:40px auto;padding:0 20px;font-size:14px}</style></head><body>${tsHtml(sm)}</body></html>`);
-  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 500);
 };
 window.tsView = async function (id, asClient) {
   const sm = window._lfSummaries[id]; if (!sm) return;
@@ -6662,6 +6665,12 @@ async function loadFirmProfile(force) {
     window._firmProfile = Object.assign({}, FP_DEFAULT, data || {});
   } catch (_) { window._firmProfile = Object.assign({}, FP_DEFAULT); }
   return window._firmProfile;
+}
+function fpLetterhead() {
+  const p = window._firmProfile || {};
+  const logo = p.logo_data || FIRM_LOGO_DATA;
+  const bits = [p.website, p.phone, p.email && p.show_email ? p.email : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div style="display:flex;align-items:center;gap:16px;border-bottom:2px solid #1a2535;padding-bottom:12px;margin:0 0 22px;font-family:'Segoe UI',Arial,sans-serif"><img src="${esc(logo)}" alt="" style="height:64px;max-width:200px;object-fit:contain"><div style="font-size:12px;color:#4b5563;line-height:1.5"><div style="font-size:15px;font-weight:700;color:#1a2535">${esc(p.firm_name || 'Manrique and Associates LLC')}</div>${bits}</div></div>`;
 }
 const FP_NETWORKS = ['Facebook', 'Instagram', 'LinkedIn', 'X (Twitter)', 'TikTok', 'YouTube', 'WhatsApp', 'Google Business'];
 const FP_PAY = ['Zelle', 'PayPal', 'Venmo', 'Cash App', 'Check', 'Bank transfer (ACH)', 'Credit card', 'Cash'];
