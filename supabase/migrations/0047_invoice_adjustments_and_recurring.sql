@@ -1,0 +1,8 @@
+-- Applied via the Supabase connector (Dec 17 2026). Documentation stub.
+-- client_billing: discount_type ('amount'|'percent'), discount_value, tax_rate (%). `amount` remains the grand total
+--   = (subtotal - discount) + tax, rounded to cents (same math in the browser: fcCalc, and in run_firm_recurring()).
+-- firm_recurring_charges: monthly schedule per client (line_items, discount/tax, day_of_month 1-28, due_days, start/end,
+--   next_run, last_run, is_active). RLS: is_firm_staff() only; grants authenticated + service_role; never anon.
+-- run_firm_recurring(): security definer; staff or the scheduler only. Creates a normal unpaid client_billing row for every
+--   schedule whose next_run <= today (America/New_York), catches up missed months (max 24), advances next_run, ends the
+--   schedule after end_date. Safe to run repeatedly (no duplicates). Scheduled with pg_cron 'lf-run-firm-recurring' at 10:10 UTC daily.

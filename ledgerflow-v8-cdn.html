@@ -3865,6 +3865,7 @@ async function renderClientPortalDashboard(container) {
           ${Array.isArray(b.line_items) && b.line_items.length > 1
             ? b.line_items.map(l => `<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#1a2535;padding:1px 0"><span style="font-weight:600">${esc(l.description)}${(l.qty || 1) != 1 ? ` <span style="font-weight:400;color:#6b7a8f">× ${esc(l.qty)}</span>` : ''}</span><span style="font-variant-numeric:tabular-nums;color:#6b7a8f">$${((l.qty || 0) * (l.price || 0)).toFixed(2)}</span></div>`).join('')
             : `<div style="font-weight:600;font-size:13.5px;color:#1a2535">${esc(b.description)}</div>`}
+          ${(parseFloat(b.discount_value) > 0 || parseFloat(b.tax_rate) > 0) ? (() => { const c = fcCalc(Array.isArray(b.line_items) && b.line_items.length ? b.line_items : [{ qty: 1, price: b.amount }], b.discount_type, b.discount_value, b.tax_rate); return `<div style="font-size:12px;color:#6b7a8f;margin-top:3px;font-variant-numeric:tabular-nums">Subtotal ${fcMoney(c.sub)}${c.disc > 0 ? ` · Discount −${fcMoney(c.disc)}` : ''}${c.tax > 0 ? ` · Tax ${fcMoney(c.tax)}` : ''}</div>`; })() : ''}
           ${b.notes ? `<div style="font-size:12px;color:#6b7a8f;margin-top:2px">${esc(b.notes)}</div>` : ''}
           ${due ? `<div style="font-size:11px;color:#6b7a8f;margin-top:3px">Due ${due}</div>` : ''}
         </div>
@@ -13175,9 +13176,8 @@ async function renderAdminInvoices(container) {
   const clientSelected = !!STATE.selectedClientId;
   const subtitle = clientSelected ? 'Firm charges & client invoices' : 'All Firm Charges';
 
-  container.innerHTML = pageShell('Invoices', subtitle, clientSelected
-    ? `<button class="btn btn-primary" onclick="openNewFirmChargeModal()">+ Add Firm Charge</button>`
-    : `<button class="btn btn-primary" onclick="openNewFirmChargeModal()">+ Add Firm Charge</button>`
+  const recBtn = `<button class="btn btn-secondary" id="rec-open" onclick="openRecurringManager()" style="margin-right:8px">🔁 Monthly billing</button>`;
+  container.innerHTML = pageShell('Invoices', subtitle, recBtn + `<button class="btn btn-primary" onclick="openNewFirmChargeModal()">+ Add Firm Charge</button>`
   , '<div class="loading-block"><span class="spinner"></span> Loading invoices…</div>');
   const main = container.querySelector('#main');
 
@@ -14021,9 +14021,17 @@ function fcCleanLines(lines) {
     .filter(l => l.description || l.price);
 }
 function fcTotal(lines) { return Math.round((lines || []).reduce((s, l) => s + (parseFloat(l.qty) || 0) * (parseFloat(l.price) || 0), 0) * 100) / 100; }
+function fcCalc(lines, dType, dVal, taxRate) {
+  const sub = fcTotal(lines), v = parseFloat(dVal) || 0, r = parseFloat(taxRate) || 0;
+  const disc = dType === 'percent' ? Math.round(sub * Math.min(v, 100)) / 100 : dType === 'amount' ? Math.min(v, sub) : 0;
+  const taxable = Math.round((sub - disc) * 100) / 100, tax = Math.round(taxable * r) / 100;
+  return { sub, disc, tax, total: Math.round((taxable + tax) * 100) / 100 };
+}
 function fcSummary(lines) { const t = lines.map(l => l.description).join(' · '); return t.length > 240 ? t.slice(0, 237) + '…' : t; }
 // Builds the editor inside `root`. Returns { get(): cleaned lines }.
-async function fcLineEditor(root, initial) {
+async function fcLineEditor(root, initial, initialAdj) {
+  const adjS = { type: (initialAdj && parseFloat(initialAdj.discount_value) > 0 && initialAdj.discount_type) || '', value: initialAdj && parseFloat(initialAdj.discount_value) > 0 ? initialAdj.discount_value : '', tax: initialAdj && parseFloat(initialAdj.tax_rate) > 0 ? initialAdj.tax_rate : '' };
+  const calc = rows0 => fcCalc(rows0, adjS.type, adjS.value, adjS.tax);
   let svcs = [];
   try { svcs = await bizFetchAll(() => sb.from('firm_services').select('id,name,category,description,price,unit').eq('is_active', true).order('category').order('name').order('id')); } catch (_) {}
   const by = {}; svcs.forEach(s => { (by[s.category || 'Other'] = by[s.category || 'Other'] || []).push(s); });
@@ -14041,16 +14049,30 @@ async function fcLineEditor(root, initial) {
           ${rows.length > 1 ? `<button type="button" class="btn btn-sm btn-outline fcl-del" style="color:var(--red)" aria-label="Remove this service">✕</button>` : ''}
         </div>
       </div>`).join('') + `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-        <button type="button" class="btn btn-sm btn-outline fcl-add">+ Add another service</button>
-        <div style="font-size:15px;font-weight:800">Total <span class="fcl-total" style="font-variant-numeric:tabular-nums">${fcMoney(fcTotal(rows))}</span></div>
-      </div></div>`;
+      <div><button type="button" class="btn btn-sm btn-outline fcl-add">+ Add another service</button></div>
+      <div style="border:1.5px dashed var(--border);border-radius:10px;padding:10px;display:grid;gap:8px">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:11px;color:var(--muted)">Discount <select class="fcl-dtype" style="margin-left:4px"><option value="">None</option><option value="amount" ${adjS.type === 'amount' ? 'selected' : ''}>$ amount</option><option value="percent" ${adjS.type === 'percent' ? 'selected' : ''}>% percent</option></select></label>
+          <input class="fcl-dval" type="number" min="0" step="0.01" aria-label="Discount value" value="${esc(adjS.value)}" ${adjS.type ? '' : 'disabled'} style="width:96px">
+          <label style="font-size:11px;color:var(--muted);margin-left:auto">Sales tax (%) <input class="fcl-tax" type="number" min="0" max="100" step="0.001" placeholder="0" value="${esc(adjS.tax)}" style="width:84px;margin-left:4px"></label>
+        </div>
+        <div class="fcl-sum" style="font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums"></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;font-size:15px;font-weight:800">Total&nbsp;<span class="fcl-total" style="font-variant-numeric:tabular-nums">${fcMoney(calc(rows).total)}</span></div></div>`;
+    sumRefresh();
+  }
+  function sumRefresh() {
+    const c = calc(rows), el = root.querySelector('.fcl-sum'); if (!el) return;
+    el.innerHTML = `Subtotal ${fcMoney(c.sub)}` + (c.disc > 0 ? ` · Discount −${fcMoney(c.disc)}` : '') + (c.tax > 0 ? ` · Tax ${fcMoney(c.tax)}` : '');
+    const t = root.querySelector('.fcl-total'); if (t) t.textContent = fcMoney(c.total);
   }
   function refreshTotals() {
     root.querySelectorAll('.fcl-row').forEach(el => { const r = rows[+el.dataset.i]; el.querySelector('.fcl-line').textContent = fcMoney((parseFloat(r.qty) || 0) * (parseFloat(r.price) || 0)); });
-    root.querySelector('.fcl-total').textContent = fcMoney(fcTotal(rows));
+    sumRefresh();
   }
   root.addEventListener('input', e => {
+    if (e.target.classList.contains('fcl-dval')) { adjS.value = e.target.value; sumRefresh(); return; }
+    if (e.target.classList.contains('fcl-tax')) { adjS.tax = e.target.value; sumRefresh(); return; }
     const el = e.target.closest('.fcl-row'); if (!el) return; const r = rows[+el.dataset.i];
     if (e.target.classList.contains('fcl-desc')) r.description = e.target.value;
     if (e.target.classList.contains('fcl-qty')) r.qty = e.target.value;
@@ -14058,6 +14080,7 @@ async function fcLineEditor(root, initial) {
     refreshTotals();
   });
   root.addEventListener('change', e => {
+    if (e.target.classList.contains('fcl-dtype')) { adjS.type = e.target.value; if (!adjS.type) adjS.value = ''; const d = root.querySelector('.fcl-dval'); d.disabled = !adjS.type; if (!adjS.type) d.value = ''; sumRefresh(); return; }
     if (!e.target.classList.contains('fcl-svc')) return;
     const el = e.target.closest('.fcl-row'), r = rows[+el.dataset.i], s = svcs.find(x => x.id === e.target.value);
     r.service_id = e.target.value || '';
@@ -14069,8 +14092,117 @@ async function fcLineEditor(root, initial) {
     const del = e.target.closest('.fcl-del'); if (del) { rows.splice(+del.closest('.fcl-row').dataset.i, 1); draw(); }
   });
   draw();
-  return { get: () => fcCleanLines(rows), noServices: !svcs.length };
+  return { get: () => fcCleanLines(rows), noServices: !svcs.length, calc: () => calc(fcCleanLines(rows)),
+    adj: () => { const v = parseFloat(adjS.value) || 0; return { discount_type: adjS.type && v > 0 ? adjS.type : null, discount_value: adjS.type && v > 0 ? v : 0, tax_rate: parseFloat(adjS.tax) || 0 }; } };
 }
+
+// ── Recurring monthly firm billing (migration 0047) ──────────────────
+window.openRecurringManager = async function () {
+  closeModal('rec-mgr');
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'rec-mgr';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:760px"><div class="modal-header"><h3>🔁 Monthly billing</h3><button class="modal-close" onclick="closeModal('rec-mgr')" aria-label="Close">×</button></div>
+    <div class="modal-body"><p style="font-size:13px;color:var(--muted);margin:0 0 12px">Set a charge once and LedgerFlow creates it for the client every month, automatically (checked every morning). Each one appears in Invoices as a normal unpaid firm charge.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn btn-primary" id="rec-new">+ New monthly charge</button><button class="btn btn-secondary" id="rec-run">Create due charges now</button></div>
+    <div id="rec-list"><div class="loading-block"><span class="spinner"></span> Loading…</div></div></div>
+    <div class="modal-footer"><button class="btn btn-primary" onclick="closeModal('rec-mgr')">Close</button></div></div>`;
+  document.body.appendChild(bd);
+  bd.addEventListener('click', e => { if (e.target === bd) closeModal('rec-mgr'); });
+  bd.querySelector('#rec-new').onclick = () => openRecurringForm(null);
+  bd.querySelector('#rec-run').onclick = async function () {
+    this.disabled = true;
+    const { data, error } = await sb.rpc('run_firm_recurring');
+    this.disabled = false;
+    if (error) { showToast('Could not run: ' + error.message, 'red'); return; }
+    showToast(data ? `${data} charge${data === 1 ? '' : 's'} created` : 'Nothing is due right now', data ? 'green' : 'gold');
+    await recDraw();
+    if (data) renderAdminInvoices(document.getElementById('screen-container'));
+  };
+  await recDraw();
+};
+async function recDraw() {
+  const box = document.getElementById('rec-list'); if (!box) return;
+  const { data, error } = await sb.from('firm_recurring_charges').select('*, clients(full_name)').order('next_run');
+  if (error) { box.innerHTML = `<div class="alert alert-red">${esc(error.message)}</div>`; return; }
+  window._recRows = {}; (data || []).forEach(r => { window._recRows[r.id] = r; });
+  const dt = v => v ? new Date(v + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  box.innerHTML = (data || []).length ? (data || []).map(r => {
+    const c = fcCalc(r.line_items, r.discount_type, r.discount_value, r.tax_rate);
+    const ended = !r.is_active && r.end_date && r.next_run > r.end_date;
+    const st = ended ? ['Ended', '#eee', '#6b7a8f'] : r.is_active ? ['Active', 'rgba(46,158,107,.15)', '#1f6b1f'] : ['Paused', '#fff3d6', '#8a5a00'];
+    return `<div class="rec-item" data-id="${esc(r.id)}" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div style="flex:1;min-width:200px"><div style="font-weight:700;font-size:14px">${esc(r.clients ? r.clients.full_name : 'Client')} <span style="background:${st[1]};color:${st[2]};font-size:11px;font-weight:700;padding:2px 9px;border-radius:12px;margin-left:6px">${st[0]}</span></div>
+      <div style="font-size:12.5px;color:var(--muted)">${esc(r.line_items.map(l => l.description).join(' · '))}</div>
+      <div style="font-size:12px;color:var(--muted)">${fcMoney(c.total)} every month on day ${esc(r.day_of_month)} · next charge ${r.is_active ? esc(dt(r.next_run)) : '—'}${r.end_date ? ' · ends ' + esc(dt(r.end_date)) : ''}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${ended ? '' : `<button class="btn btn-sm btn-outline rec-toggle">${r.is_active ? 'Pause' : 'Resume'}</button>`}<button class="btn btn-sm btn-outline rec-edit">Edit</button><button class="btn btn-sm btn-outline rec-del" style="color:var(--red)">Delete</button></div></div>`;
+  }).join('') : '<div style="color:var(--muted);font-size:13px;padding:8px 0">No monthly charges set up yet. Click "+ New monthly charge".</div>';
+  box.querySelectorAll('.rec-item').forEach(el => {
+    const id = el.dataset.id, r = window._recRows[id];
+    const t = el.querySelector('.rec-toggle'); if (t) t.onclick = async () => {
+      let patch = { is_active: !r.is_active };
+      if (!r.is_active) { const today = new Date().toISOString().slice(0, 10); if (r.next_run < today) patch.next_run = nextRecDate(today, r.day_of_month); }
+      const { error: e } = await sb.from('firm_recurring_charges').update(patch).eq('id', id);
+      if (e) { showToast(e.message, 'red'); return; } recDraw();
+    };
+    el.querySelector('.rec-edit').onclick = () => openRecurringForm(r);
+    el.querySelector('.rec-del').onclick = async () => {
+      if (!confirm('Delete this monthly charge? Charges already created stay in Invoices.')) return;
+      const { error: e } = await sb.from('firm_recurring_charges').delete().eq('id', id);
+      if (e) { showToast(e.message, 'red'); return; } showToast('Monthly charge deleted', 'green'); recDraw();
+    };
+  });
+}
+// next date on or after `from` that falls on `day` of a month
+function nextRecDate(from, day) {
+  const d = new Date(from + 'T12:00:00'); let y = d.getFullYear(), m = d.getMonth();
+  if (d.getDate() > day) m++;
+  const x = new Date(y, m, day, 12); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+}
+window.openRecurringForm = function (rec) {
+  closeModal('rec-form');
+  const editing = !!rec, first = rec ? rec.next_run : nextRecDate(new Date().toISOString().slice(0, 10), 1);
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'rec-form';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:600px"><div class="modal-header"><h3>${editing ? 'Edit' : 'New'} monthly charge</h3><button class="modal-close" onclick="closeModal('rec-form')" aria-label="Close">×</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label for="rf-client">Client *</label><select id="rf-client" ${editing ? 'disabled' : ''}><option value="">— Choose a client —</option>${(STATE.clientRows || []).slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '')).map(c => `<option value="${esc(c.id)}" ${rec && rec.client_id === c.id ? 'selected' : c.id === STATE.selectedClientId && !rec ? 'selected' : ''}>${esc((c.is_test ? '🧪 ' : '') + c.full_name)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>What you charge every month *</label><div id="rf-lines" style="font-size:13px;color:var(--muted)">Loading…</div></div>
+      <div class="form-group" style="display:flex;gap:12px;flex-wrap:wrap">
+        <div style="flex:1;min-width:150px"><label for="rf-first">${editing ? 'Next charge date' : 'First charge date'} *</label><input id="rf-first" type="date" value="${esc(first)}"></div>
+        <div style="flex:1;min-width:130px"><label for="rf-day">Repeats on day</label><select id="rf-day">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${(rec ? rec.day_of_month : +first.slice(8, 10) > 28 ? 28 : +first.slice(8, 10)) === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
+        <div style="flex:1;min-width:130px"><label for="rf-due">Due after (days)</label><input id="rf-due" type="number" min="0" max="120" value="${rec ? esc(rec.due_days) : 30}"></div>
+        <div style="flex:1;min-width:150px"><label for="rf-end">Stop after (optional)</label><input id="rf-end" type="date" value="${rec && rec.end_date ? esc(rec.end_date) : ''}"></div>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin:0">The repeat day is 1 to 28 so every month has it. If the first charge date is today or earlier, the charge is created the next time billing runs (every morning, or press "Create due charges now").</p>
+      <div class="modal-error" id="rf-error"></div></div>
+    <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('rec-form')">Cancel</button><button class="btn btn-primary" id="rf-save">${editing ? 'Save changes' : 'Start monthly billing'}</button></div></div>`;
+  document.body.appendChild(bd);
+  let ed = null;
+  fcLineEditor(bd.querySelector('#rf-lines'), rec ? rec.line_items : null, rec).then(x => { ed = x; });
+  bd.querySelector('#rf-first').addEventListener('change', e => { const d = +e.target.value.slice(8, 10); if (d) bd.querySelector('#rf-day').value = Math.min(d, 28); });
+  bd.querySelector('#rf-save').addEventListener('click', async () => {
+    const err = bd.querySelector('#rf-error'); err.textContent = '';
+    const lines = ed ? ed.get() : [], adj = ed ? ed.adj() : { discount_type: null, discount_value: 0, tax_rate: 0 };
+    const clientId = rec ? rec.client_id : bd.querySelector('#rf-client').value;
+    const firstD = bd.querySelector('#rf-first').value, endD = bd.querySelector('#rf-end').value;
+    if (!clientId) { err.textContent = 'Please choose the client.'; return; }
+    if (!lines.length || lines.some(l => !l.description)) { err.textContent = 'Every service needs a description.'; return; }
+    if (lines.some(l => l.qty <= 0 || l.price <= 0)) { err.textContent = 'Every service needs a quantity and a price above zero.'; return; }
+    if (adj.discount_type === 'percent' && adj.discount_value > 100) { err.textContent = 'A percent discount cannot be more than 100.'; return; }
+    if (adj.tax_rate > 100) { err.textContent = 'Sales tax cannot be more than 100%.'; return; }
+    if (fcCalc(lines, adj.discount_type, adj.discount_value, adj.tax_rate).total <= 0) { err.textContent = 'The monthly total must be above zero.'; return; }
+    if (!firstD) { err.textContent = 'Please pick the first charge date.'; return; }
+    if (endD && endD < firstD) { err.textContent = 'The stop date must be after the first charge date.'; return; }
+    const payload = { client_id: clientId, line_items: lines, discount_type: adj.discount_type, discount_value: adj.discount_value, tax_rate: adj.tax_rate,
+      day_of_month: +bd.querySelector('#rf-day').value, due_days: Math.max(0, Math.min(120, parseInt(bd.querySelector('#rf-due').value, 10) || 0)),
+      end_date: endD || null, next_run: firstD };
+    if (!editing) { payload.start_date = firstD; }
+    if (editing && !rec.is_active && !(endD && firstD > endD)) payload.is_active = rec.is_active;
+    const btn = bd.querySelector('#rf-save'); btn.disabled = true;
+    const { error } = editing ? await sb.from('firm_recurring_charges').update(payload).eq('id', rec.id) : await sb.from('firm_recurring_charges').insert(payload);
+    btn.disabled = false;
+    if (error) { err.textContent = error.message; return; }
+    closeModal('rec-form'); showToast(editing ? 'Monthly charge updated' : 'Monthly billing started', 'green'); recDraw();
+  });
+};
 
 // ── Firm Charge Modal (adds to client_billing) ───────────
 function openNewFirmChargeModal() {
@@ -14125,7 +14257,8 @@ function openNewFirmChargeModal() {
 
   bd.querySelector('#nfc-save').addEventListener('click', async () => {
     const lines   = nfcEd ? nfcEd.get() : [];
-    const amount  = fcTotal(lines);
+    const adj     = nfcEd ? nfcEd.adj() : { discount_type: null, discount_value: 0, tax_rate: 0 };
+    const amount  = fcCalc(lines, adj.discount_type, adj.discount_value, adj.tax_rate).total;
     const desc    = fcSummary(lines);
     const due     = bd.querySelector('#nfc-due').value.trim();
     const status  = bd.querySelector('#nfc-status').value;
@@ -14135,7 +14268,9 @@ function openNewFirmChargeModal() {
     if (!clientId) { errEl.textContent = 'Please choose the client.'; return; }
     if (!lines.length || lines.some(l => !l.description)) { errEl.textContent = 'Every service needs a description.'; return; }
     if (lines.some(l => l.qty <= 0 || l.price <= 0)) { errEl.textContent = 'Every service needs a quantity and a price above zero.'; return; }
-    if (!amount || amount <= 0) { errEl.textContent = 'Enter a valid amount.'; return; }
+    if (adj.discount_type === 'percent' && adj.discount_value > 100) { errEl.textContent = 'A percent discount cannot be more than 100.'; return; }
+    if (adj.tax_rate > 100) { errEl.textContent = 'Sales tax cannot be more than 100%.'; return; }
+    if (!amount || amount <= 0) { errEl.textContent = 'The total must be above zero.'; return; }
 
     const saveBtn = bd.querySelector('#nfc-save');
     saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
@@ -14145,6 +14280,7 @@ function openNewFirmChargeModal() {
       description: desc,
       amount,
       line_items:  lines,
+      discount_type: adj.discount_type, discount_value: adj.discount_value, tax_rate: adj.tax_rate,
       due_date:    due || null,
       status,
     };
@@ -14170,7 +14306,7 @@ async function previewFirmCharge(bill, client) {
   const clientName = client?.full_name || 'Client';
 
   const lines = Array.isArray(bill.line_items) && bill.line_items.length ? bill.line_items : [{ description: bill.description || 'Professional Services', qty: 1, price: bill.amount }];
-  const total = lines.reduce((t, l) => t + (parseFloat(l.qty) || 0) * (parseFloat(l.price) || 0), 0);
+  const cc = fcCalc(lines, bill.discount_type, bill.discount_value, bill.tax_rate), total = cc.total;
   const issued = bill.created_at ? bill.created_at.slice(0, 10) : new Date().toISOString().slice(0, 10);
   const todayLong = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const issuedShort = new Date(issued + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -14252,7 +14388,9 @@ async function previewFirmCharge(bill, client) {
   </table>
 
   <div class="totals"><table><tbody>
-    <tr><td class="lbl">Subtotal</td><td><b>${fmtMoney(total)}</b></td></tr>
+    <tr><td class="lbl">Subtotal</td><td><b>${fmtMoney(cc.sub)}</b></td></tr>
+    ${cc.disc > 0 ? `<tr><td class="lbl">Discount${bill.discount_type === 'percent' ? ' (' + esc(parseFloat(bill.discount_value)) + '%)' : ''}</td><td>−${fmtMoney(cc.disc)}</td></tr>` : ''}
+    ${cc.tax > 0 ? `<tr><td class="lbl">Sales tax (${esc(parseFloat(bill.tax_rate))}%)</td><td>${fmtMoney(cc.tax)}</td></tr>` : ''}
     ${paid ? `<tr><td class="lbl">Payment received</td><td>−${fmtMoney(total)}</td></tr>` : ''}
   </tbody></table></div>
   <div class="grand">${paid ? '$0.00' : fmtMoney(total)}</div>
@@ -14332,11 +14470,12 @@ function openEditFirmChargeModal(bill, container) {
 
   let efcEd = null;
   const startLines = Array.isArray(bill.line_items) && bill.line_items.length ? bill.line_items : [{ description: bill.description || '', qty: 1, price: bill.amount }];
-  fcLineEditor(bd.querySelector('#efc-lines'), startLines).then(ed => { efcEd = ed; });
+  fcLineEditor(bd.querySelector('#efc-lines'), startLines, bill).then(ed => { efcEd = ed; });
 
   bd.querySelector('#efc-save').addEventListener('click', async () => {
     const lines  = efcEd ? efcEd.get() : [];
-    const amount = fcTotal(lines);
+    const adj    = efcEd ? efcEd.adj() : { discount_type: null, discount_value: 0, tax_rate: 0 };
+    const amount = fcCalc(lines, adj.discount_type, adj.discount_value, adj.tax_rate).total;
     const desc   = fcSummary(lines);
     const due    = bd.querySelector('#efc-due').value.trim();
     const status = bd.querySelector('#efc-status').value;
@@ -14344,12 +14483,14 @@ function openEditFirmChargeModal(bill, container) {
 
     if (!lines.length || lines.some(l => !l.description)) { errEl.textContent = 'Every service needs a description.'; return; }
     if (lines.some(l => l.qty <= 0 || l.price <= 0)) { errEl.textContent = 'Every service needs a quantity and a price above zero.'; return; }
-    if (!amount) { errEl.textContent = 'Enter a valid amount.'; return; }
+    if (adj.discount_type === 'percent' && adj.discount_value > 100) { errEl.textContent = 'A percent discount cannot be more than 100.'; return; }
+    if (adj.tax_rate > 100) { errEl.textContent = 'Sales tax cannot be more than 100%.'; return; }
+    if (!amount || amount <= 0) { errEl.textContent = 'The total must be above zero.'; return; }
 
     const saveBtn = bd.querySelector('#efc-save');
     saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
 
-    const payload = { description: desc, amount, line_items: lines, due_date: due || null, status };
+    const payload = { description: desc, amount, line_items: lines, discount_type: adj.discount_type, discount_value: adj.discount_value, tax_rate: adj.tax_rate, due_date: due || null, status };
     if (status === 'paid' && bill.status !== 'paid') payload.paid_at = new Date().toISOString();
     if (status !== 'paid') payload.paid_at = null;
 
