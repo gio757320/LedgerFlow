@@ -1,0 +1,6 @@
+-- Applied via the Supabase connector (Dec 17 2026).
+-- clients.is_test (default false; nothing is marked automatically).
+-- test_clients_impact(): admin-only, per marked client the number of records that would be deleted.
+-- delete_test_clients(): admin-only, deletes ONLY clients with is_test = true (children cascade; tax_packages keep, owner set null),
+--   then removes portal logins that belong only to those clients (never firm staff, never logins still used by another client).
+-- Both: security definer, execute granted to authenticated only; non-admins get an exception.
