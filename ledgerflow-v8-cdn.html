@@ -1688,6 +1688,9 @@ function renderScreen(screen) {
     case 'invoices':
       renderClientInvoices(container);
       break;
+    case 'estimates':
+      renderEstimates(container);
+      break;
     case 'contacts':
       renderContacts(container);
       break;
@@ -7696,13 +7699,13 @@ function bizItemSelectHtml(prefix, selectedId) {
   return `<select class="input ${prefix}-item" onchange="bizItemPicked(this,'${prefix}')" aria-label="Item" style="grid-column:1/-1;font-size:12px"><option value="">— Custom line (type below) —</option>${opts}${missing}</select>`;
 }
 window.bizItemPicked = function (sel, prefix) {
-  const row = sel.closest(prefix === 'ci' ? '.ci-item-row' : '.inv-item-row');
+  const row = sel.closest(prefix === 'ci' ? '.ci-item-row' : prefix === 'es' ? '.es-item-row' : '.inv-item-row');
   const it = (window._bizItems || []).find(i => i.id === sel.value);
   if (!row || !it) return;
   const d = row.querySelector('.' + prefix + '-desc'), r = row.querySelector('.' + prefix + '-rate');
   if (d) d.value = it.name + (it.description ? ' — ' + it.description : '');
   if (r) r.value = parseFloat(it.price || 0).toFixed(2);
-  if (prefix === 'ci') recalcCIInvoice(); else if (typeof recalcInvoice === 'function') recalcInvoice();
+  if (prefix === 'ci') recalcCIInvoice(); else if (prefix === 'es') recalcEstimate(); else if (typeof recalcInvoice === 'function') recalcInvoice();
 };
 
 async function renderItems(container) {
@@ -7938,9 +7941,9 @@ window.bizTaxLocPicked = function (prefix) {
   const sel = document.getElementById(prefix + '-taxloc'); if (!sel) return;
   const l = (window._bizTaxLocs || []).find(x => x.id === sel.value);
   if (!l) return;
-  const inp = document.getElementById(prefix === 'ci' ? 'ci-tax' : 'inv-tax-rate');
+  const inp = document.getElementById(prefix === 'ci' ? 'ci-tax' : prefix === 'es' ? 'es-tax' : 'inv-tax-rate');
   if (inp) inp.value = parseFloat(l.rate);
-  if (prefix === 'ci') recalcCIInvoice(); else if (typeof recalcInvoice === 'function') recalcInvoice();
+  if (prefix === 'ci') recalcCIInvoice(); else if (prefix === 'es') recalcEstimate(); else if (typeof recalcInvoice === 'function') recalcInvoice();
 };
 
 function taxPeriods(freq, now) {
@@ -9123,7 +9126,7 @@ async function renderClientInvoices(container) {
   bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
   const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
 
-  const addBtn = `<button class="btn btn-secondary" onclick="openClientNewInvoiceModal()">+ New Invoice</button>`;
+  const addBtn = `<button class="btn btn-secondary" onclick="navigateTo('estimates')">📝 Estimates</button> <button class="btn btn-secondary" onclick="openClientNewInvoiceModal()">+ New Invoice</button>`;
 
   container.innerHTML = pageShell(STATE.isStaff ? 'Sales (Invoices)' : 'My Invoices', clientName, addBtn,
     '<div class="loading-block"><span class="spinner"></span> Loading invoices…</div>');
@@ -9450,6 +9453,271 @@ window.saveCIInvoice = async function(existingId) {
   } else {
     bizAfterSave(renderClientInvoices);
   }
+};
+
+// ════════════════════════════════════════════════════════════
+//  ESTIMATES (quotes a business client sends to its customers)
+// ════════════════════════════════════════════════════════════
+const EST_STATUS = {
+  draft:    ['📝', 'Draft',    'var(--muted)'],
+  sent:     ['📤', 'Sent',     'var(--navy)'],
+  accepted: ['✅', 'Accepted', 'var(--green)'],
+  declined: ['✖️', 'Declined', 'var(--red)'],
+  invoiced: ['🧾', 'Invoiced', 'var(--gold)']
+};
+function estToday() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function estAddDays(iso, n) { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function estCalc(items, taxRate) {
+  const lines = items.map(it => { const q = Number(it.qty) || 0, r = Number(it.rate) || 0; return Object.assign({}, it, { qty: q, rate: r, amount: Math.round(q * r * 100) / 100 }); });
+  const subtotal = Math.round(lines.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+  const rate = Math.min(100, Math.max(0, Number(taxRate) || 0));
+  const tax = Math.round(subtotal * rate) / 100;
+  return { lines, subtotal, rate, tax: Math.round(tax * 100) / 100, total: Math.round((subtotal + tax) * 100) / 100 };
+}
+async function estNextNumber(clientId) {
+  const { data } = await sb.from('client_estimates').select('estimate_number').eq('client_id', clientId);
+  let max = 0;
+  (data || []).forEach(r => { const m = String(r.estimate_number || '').match(/(\d+)$/); if (m) max = Math.max(max, parseInt(m[1], 10)); });
+  return 'EST-' + String(max + 1).padStart(3, '0');
+}
+
+async function renderEstimates(container) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  const clientName = STATE.isStaff ? selectedClientName() : (STATE.clientRow?.full_name || '');
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.screen === 'invoices'));
+  const btns = `<button class="btn btn-secondary" onclick="navigateTo('invoices')">← Invoices</button> <button class="btn btn-primary" onclick="openEstimateModal()">+ New Estimate</button>`;
+  if (!clientId) {
+    container.innerHTML = pageShell('Estimates', '', '', '<div class="alert alert-red" style="margin:28px">Please select a client first.</div>');
+    return;
+  }
+  container.innerHTML = pageShell('Estimates', clientName, btns, '<div class="loading-block"><span class="spinner"></span> Loading estimates…</div>');
+  bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
+  const { data: rows, error } = await sb.from('client_estimates').select('*').eq('client_id', clientId).order('created_at', { ascending: false });
+  if (error) { container.innerHTML = pageShell('Estimates', clientName, btns, `<div class="alert alert-red" style="margin:28px">${esc(error.message)}</div>`); return; }
+  const list = rows || [], today = estToday();
+  const sum = f => list.filter(f).reduce((s, e) => s + parseFloat(e.total || 0), 0);
+  const money = n => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tile = (lab, val, sub, color) => `<div class="card"><div class="card-body" style="padding:16px"><div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.06em">${lab}</div><div style="font-size:26px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;color:${color || 'var(--text)'}">${val}</div><div style="font-size:11.5px;color:var(--muted);margin-top:2px">${sub}</div></div></div>`;
+  const nOpen = list.filter(e => e.status === 'sent').length, nAcc = list.filter(e => e.status === 'accepted').length;
+  const act = (cls, onclick, label, title) => `<button onclick="${onclick}" title="${esc(title || label)}" style="background:none;border:none;cursor:pointer;font-size:12px;padding:2px 6px;${cls}">${label}</button>`;
+  const body = !list.length
+    ? `<div class="empty" style="padding:40px 20px"><div class="empty-icon">📝</div>No estimates yet. Click “+ New Estimate” to send your first quote.</div>`
+    : `<table class="data-table"><thead><tr><th>Estimate #</th><th>Customer</th><th>Date</th><th>Valid until</th><th style="text-align:right">Total</th><th>Status</th><th></th></tr></thead><tbody>
+      ${list.map(e => {
+        const st = EST_STATUS[e.status] || EST_STATUS.draft, expired = e.status === 'sent' && e.expires_on && e.expires_on < today;
+        const id = esc(e.id);
+        return `<tr>
+          <td style="font-weight:600;font-family:monospace;font-size:13px">${esc(e.estimate_number)}</td>
+          <td style="font-weight:500">${esc(e.customer_name)}</td>
+          <td style="font-size:12px;white-space:nowrap">${esc(e.issue_date || '')}</td>
+          <td style="font-size:12px;white-space:nowrap;color:${expired ? 'var(--red)' : 'inherit'}">${esc(e.expires_on || '—')}${expired ? ' (expired)' : ''}</td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600">${money(parseFloat(e.total || 0))}</td>
+          <td><span style="font-size:11px;font-weight:700;color:${st[2]}">${st[0]} ${st[1]}</span></td>
+          <td style="white-space:nowrap">
+            ${e.status !== 'invoiced' ? act('', `openEstimateModal('${id}')`, '✏️', 'Edit') : ''}
+            ${act('color:var(--gold)', `estPrint('${id}')`, '📄', 'Print / Save PDF')}
+            ${e.status === 'draft' ? act('color:var(--navy);font-weight:600', `estSetStatus('${id}','sent')`, 'Mark sent') : ''}
+            ${e.status === 'sent' ? act('color:var(--green);font-weight:600', `estSetStatus('${id}','accepted')`, '✔ Accepted') + act('color:var(--red);font-weight:600', `estSetStatus('${id}','declined')`, '✖ Declined') : ''}
+            ${e.status === 'accepted' ? act('color:var(--green);font-weight:700', `estConvert('${id}')`, '➡ Make invoice') : ''}
+            ${e.status === 'declined' ? act('color:var(--muted)', `estSetStatus('${id}','draft')`, 'Reopen as draft') : ''}
+            ${e.status === 'invoiced' ? act('color:var(--navy)', `navigateTo('invoices')`, 'Open in Invoices') : ''}
+            ${act('color:var(--red)', `estDelete('${id}')`, '🗑', 'Delete')}
+          </td></tr>`;
+      }).join('')}</tbody></table>`;
+  container.innerHTML = pageShell('Estimates', clientName, btns, `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px">
+      ${tile('WAITING FOR AN ANSWER', money(sum(e => e.status === 'sent')), nOpen + ' sent')}
+      ${tile('ACCEPTED, NOT INVOICED', money(sum(e => e.status === 'accepted')), nAcc + ' ready to turn into invoices', 'var(--green)')}
+      ${tile('INVOICED', money(sum(e => e.status === 'invoiced')), 'converted to invoices')}
+    </div>
+    <div class="card"><div class="card-h">All Estimates</div><div class="card-body" style="padding:0;overflow-x:auto">${body}</div></div>`);
+}
+
+function estEnsureModal() {
+  if (document.getElementById('est-modal')) return;
+  const st = document.createElement('style'); st.textContent = '#est-modal[hidden]{display:none!important}'; document.head.appendChild(st);
+  const el = document.createElement('div');
+  el.id = 'est-modal'; el.hidden = true;
+  el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px';
+  el.innerHTML = `<div style="background:var(--surface);border-radius:12px;width:100%;max-width:620px;max-height:90vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid var(--border)">
+      <div style="font-weight:700;font-size:16px" id="est-modal-title">New Estimate</div>
+      <button onclick="document.getElementById('est-modal').hidden=true" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button>
+    </div><div style="padding:24px" id="est-modal-body"></div></div>`;
+  document.body.appendChild(el);
+}
+function estItemRowHtml(it) {
+  return `<div class="es-item-row" style="display:grid;grid-template-columns:1fr 60px 90px 90px 28px;gap:6px;margin-bottom:6px;align-items:center">
+    ${bizItemSelectHtml('es', it.item_id || '')}
+    <input class="input es-desc" placeholder="Description" value="${esc(it.description || '')}" style="font-size:12px">
+    <input class="input es-qty" type="number" min="0" step="0.01" placeholder="Qty" value="${it.qty == null ? 1 : it.qty}" oninput="recalcEstimate()" style="font-size:12px;text-align:center">
+    <input class="input es-rate" type="number" min="0" step="0.01" placeholder="Rate" value="${it.rate == null ? '' : it.rate}" oninput="recalcEstimate()" style="font-size:12px;text-align:right">
+    <input class="input es-amt" type="number" readonly placeholder="Amt" value="${it.amount == null ? '' : it.amount}" style="font-size:12px;text-align:right;background:var(--bg);color:var(--muted)">
+    <button type="button" onclick="this.closest('.es-item-row').remove();recalcEstimate()" style="background:none;border:none;color:var(--red);font-size:16px;cursor:pointer">✕</button></div>`;
+}
+function estFormHtml(e, autoNum) {
+  const items = (e && Array.isArray(e.line_items) && e.line_items.length) ? e.line_items : [{}];
+  const lab = t => `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">${t}</label>`;
+  return `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+      <div>${lab('Estimate #')}<input id="es-number" class="input" value="${esc(e?.estimate_number || autoNum || '')}" placeholder="EST-001"></div>
+      <div>${lab('Status')}<select id="es-status" class="input">
+        ${['draft', 'sent', 'accepted', 'declined'].map(s => `<option value="${s}" ${(e?.status || 'draft') === s ? 'selected' : ''}>${EST_STATUS[s][0]} ${EST_STATUS[s][1]}</option>`).join('')}
+      </select></div>
+    </div>
+    <div style="margin-bottom:12px">${lab('Customer / Prepared for *')}${bizPersonSelectHtml('es', 'customer', e?.customer_id, e?.customer_name)}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
+      <div>${lab('Estimate date')}<input id="es-date" class="input" type="date" value="${esc(e?.issue_date || estToday())}"></div>
+      <div>${lab('Valid until')}<input id="es-expires" class="input" type="date" value="${esc(e?.expires_on || estAddDays(estToday(), 30))}"></div>
+    </div>
+    <div style="font-weight:600;font-size:13px;margin-bottom:8px">Line Items</div>
+    <div id="es-items">${items.map(estItemRowHtml).join('')}</div>
+    <button type="button" onclick="addEstimateItem()" class="btn btn-secondary" style="font-size:12px;padding:4px 12px;margin-bottom:16px">+ Add Item</button>
+    ${bizTaxLocSelectHtml('es', e?.tax_location_id)}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
+      <div>${lab('Tax Rate (%)')}<input id="es-tax" class="input" type="number" min="0" max="100" step="0.1" value="${e?.tax_rate || 0}" oninput="recalcEstimate()"></div>
+      <div style="text-align:right;padding-top:20px">
+        <div style="font-size:12px;color:var(--muted)">Subtotal: <span id="es-subtotal">$0.00</span></div>
+        <div style="font-size:12px;color:var(--muted)">Tax: <span id="es-tax-amt">$0.00</span></div>
+        <div style="font-size:16px;font-weight:700;margin-top:4px">Total: <span id="es-total">$0.00</span></div>
+      </div>
+    </div>
+    <div style="margin-bottom:16px">${lab('Notes / Terms')}<textarea id="es-notes" class="input" style="height:60px;resize:none" placeholder="What is included, deposit, how long the price is good for, etc.">${esc(e?.notes || '')}</textarea></div>
+    <div id="es-err" style="color:var(--red);font-size:13px;margin-bottom:8px"></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <button class="btn btn-secondary" onclick="document.getElementById('est-modal').hidden=true">Cancel</button>
+      <button class="btn btn-primary" onclick="saveEstimate('${esc(e?.id || '')}')">💾 Save Estimate</button>
+    </div>`;
+}
+function estReadItems() {
+  return Array.from(document.querySelectorAll('#es-items .es-item-row')).map(row => ({
+    description: row.querySelector('.es-desc')?.value.trim() || '',
+    ...(row.querySelector('.es-item')?.value ? { item_id: row.querySelector('.es-item').value } : {}),
+    qty: parseFloat(row.querySelector('.es-qty')?.value) || 0,
+    rate: parseFloat(row.querySelector('.es-rate')?.value) || 0
+  }));
+}
+window.recalcEstimate = function () {
+  const c = estCalc(estReadItems(), document.getElementById('es-tax')?.value);
+  document.querySelectorAll('#es-items .es-item-row').forEach((row, i) => { const a = row.querySelector('.es-amt'); if (a && c.lines[i]) a.value = c.lines[i].amount.toFixed(2); });
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = '$' + v.toFixed(2); };
+  set('es-subtotal', c.subtotal); set('es-tax-amt', c.tax); set('es-total', c.total);
+};
+window.addEstimateItem = function () {
+  const box = document.getElementById('es-items'); if (!box) return;
+  const t = document.createElement('div'); t.innerHTML = estItemRowHtml({});
+  box.appendChild(t.firstElementChild);
+};
+window.openEstimateModal = async function (id) {
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  if (!clientId) { showToast('Please select a client first.', 'red'); return; }
+  estEnsureModal();
+  let e = null, num = '';
+  if (id) { const r = await sb.from('client_estimates').select('*').eq('id', id).single(); e = r.data; if (!e) { showToast('Could not load the estimate.', 'red'); return; } }
+  else num = await estNextNumber(clientId);
+  document.getElementById('est-modal-title').textContent = id ? 'Edit Estimate' : 'New Estimate';
+  document.getElementById('est-modal-body').innerHTML = estFormHtml(e, num);
+  document.getElementById('est-modal').hidden = false;
+  recalcEstimate();
+};
+window.saveEstimate = async function (existingId) {
+  const errEl = document.getElementById('es-err');
+  const clientId = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
+  const who = await bizResolvePerson('es', 'customer', clientId);
+  if (who.error) { errEl.textContent = who.error; return; }
+  const raw = estReadItems().filter(i => i.description || i.rate || i.item_id);
+  if (!raw.length) { errEl.textContent = 'Add at least one line item.'; return; }
+  if (raw.some(i => !i.description)) { errEl.textContent = 'Every line needs a description.'; return; }
+  if (raw.some(i => !(i.qty > 0))) { errEl.textContent = 'Every line needs a quantity above zero.'; return; }
+  const num = document.getElementById('es-number')?.value.trim();
+  if (!num) { errEl.textContent = 'Please enter an estimate number.'; return; }
+  const c = estCalc(raw, document.getElementById('es-tax')?.value);
+  const payload = {
+    client_id: clientId, estimate_number: num, customer_id: who.id, customer_name: who.name, customer_email: who.email || null,
+    issue_date: document.getElementById('es-date')?.value || estToday(),
+    expires_on: document.getElementById('es-expires')?.value || null,
+    status: document.getElementById('es-status')?.value || 'draft',
+    line_items: c.lines, subtotal: c.subtotal, tax_rate: c.rate, tax_amount: c.tax, total: c.total,
+    tax_location_id: document.getElementById('es-taxloc')?.value || null,
+    notes: document.getElementById('es-notes')?.value.trim() || null
+  };
+  const q = existingId ? sb.from('client_estimates').update(payload).eq('id', existingId) : sb.from('client_estimates').insert(payload);
+  const { error } = await q;
+  if (error) { errEl.textContent = error.code === '23505' ? 'That estimate number is already used. Please pick another.' : 'Error: ' + error.message; return; }
+  document.getElementById('est-modal').hidden = true;
+  renderEstimates(document.getElementById('screen-container'));
+};
+window.estSetStatus = async function (id, status) {
+  const { error } = await sb.from('client_estimates').update({ status }).eq('id', id);
+  if (error) { showToast('Could not update: ' + error.message, 'red'); return; }
+  renderEstimates(document.getElementById('screen-container'));
+};
+window.estDelete = async function (id) {
+  if (!confirm('Delete this estimate? This cannot be undone.')) return;
+  const { error } = await sb.from('client_estimates').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  renderEstimates(document.getElementById('screen-container'));
+};
+window.estConvert = async function (id) {
+  const { data: e } = await sb.from('client_estimates').select('*').eq('id', id).single();
+  if (!e) { showToast('Could not load the estimate.', 'red'); return; }
+  if (e.status !== 'accepted' || e.invoice_id) { showToast('Only an accepted estimate that is not yet invoiced can be converted.', 'red'); return; }
+  if (!confirm(`Create a draft invoice for ${e.customer_name} (${'$' + parseFloat(e.total).toFixed(2)}) from estimate ${e.estimate_number}?`)) return;
+  // next invoice number, same rule as New Invoice
+  const { data: last } = await sb.from('client_invoices').select('invoice_number').eq('client_id', e.client_id).order('created_at', { ascending: false }).limit(1);
+  let num = 'INV-001';
+  const m = last?.[0]?.invoice_number?.match(/(\d+)$/);
+  if (m) num = last[0].invoice_number.replace(/\d+$/, String(parseInt(m[1], 10) + 1).padStart(3, '0'));
+  const today = estToday();
+  const { data: inv, error } = await sb.from('client_invoices').insert({
+    client_id: e.client_id, invoice_number: num, customer_id: e.customer_id, customer_name: e.customer_name, customer_email: e.customer_email,
+    issue_date: today, due_date: estAddDays(today, 30), status: 'draft', line_items: e.line_items, subtotal: e.subtotal,
+    tax_rate: e.tax_rate, tax_amount: e.tax_amount, total: e.total, tax_location_id: e.tax_location_id,
+    notes: ['From estimate ' + e.estimate_number, e.notes].filter(Boolean).join('\n')
+  }).select('id,invoice_number').single();
+  if (error) { showToast('Could not create the invoice: ' + error.message, 'red'); return; }
+  const { error: e2 } = await sb.from('client_estimates').update({ status: 'invoiced', invoice_id: inv.id }).eq('id', id);
+  if (e2) showToast('Invoice ' + inv.invoice_number + ' was created, but the estimate could not be marked: ' + e2.message, 'red');
+  else showToast('Draft invoice ' + inv.invoice_number + ' created. Open Invoices to review and send it.', 'green');
+  renderEstimates(document.getElementById('screen-container'));
+};
+window.estPrint = async function (id) {
+  const w = window.open('', '_blank');   // opened first so the browser does not block it
+  if (!w) { showToast('Please allow pop-ups to print.', 'red'); return; }
+  w.document.write('<p style="font-family:sans-serif;padding:24px">Preparing your estimate…</p>');
+  const { data: e } = await sb.from('client_estimates').select('*').eq('id', id).single();
+  if (!e) { w.close(); showToast('Could not load the estimate.', 'red'); return; }
+  const { data: c } = await sb.from('clients').select('full_name,email,phone,address,logo_url').eq('id', e.client_id).single();
+  const biz = c || {};
+  let logo = '';
+  if (biz.logo_url) { try { const { data: u } = await sb.storage.from('client-logos').createSignedUrl(biz.logo_url, 3600); if (u?.signedUrl) logo = `<img src="${esc(u.signedUrl)}" style="max-height:70px;max-width:220px;object-fit:contain;display:block;margin-bottom:8px">`; } catch (_) {} }
+  const money = n => '$' + parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fd = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—';
+  const rows = (Array.isArray(e.line_items) ? e.line_items : []).map(it => `<tr><td>${esc(it.description || '')}</td><td style="text-align:center">${esc(it.qty)}</td><td style="text-align:right">${money(it.rate)}</td><td style="text-align:right;font-weight:600">${money(it.amount)}</td></tr>`).join('');
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Estimate ${esc(e.estimate_number)}</title><style>
+    *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Helvetica Neue',Arial,sans-serif;color:#1a1a2e;padding:48px;font-size:14px;line-height:1.5}
+    .top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:32px}.big{font-size:30px;font-weight:800;color:#3f7a8c}
+    .muted{color:#666;font-size:12px}.lab{font-size:11px;font-weight:700;color:#8b1a1a;letter-spacing:.06em;text-transform:uppercase;margin-bottom:2px}
+    .cols{display:flex;gap:40px;margin-bottom:28px}table{width:100%;border-collapse:collapse;margin-bottom:16px}
+    th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#3f7a8c;padding:8px 10px;border-bottom:2px solid #14284b}
+    th:nth-child(n+2){text-align:right}th:nth-child(2){text-align:center}td{padding:10px;border-bottom:1px solid #eee}tr:nth-child(even) td{background:#f7f8fa}
+    .tot{margin-left:auto;width:260px}.tot div{display:flex;justify-content:space-between;padding:3px 0}.grand{font-size:22px;font-weight:800;color:#d6246e;border-top:2px solid #14284b;margin-top:6px;padding-top:8px!important}
+    .sign{margin-top:48px;display:flex;gap:40px}.sign div{flex:1;border-top:1px solid #333;padding-top:4px;font-size:12px;color:#555}
+    .note{margin-top:20px;font-size:13px;white-space:pre-wrap;color:#444}@media print{body{padding:24px}}</style></head><body>
+    <div class="top"><div>${logo || `<div style="font-size:22px;font-weight:800">${esc(biz.full_name || '')}</div>`}
+      <div class="muted">${[biz.address, biz.phone, biz.email].filter(Boolean).map(esc).join('<br>')}</div></div>
+      <div style="text-align:right"><div class="big">Estimate</div><div style="font-weight:700">${esc(e.estimate_number)}</div></div></div>
+    <div class="cols"><div><div class="lab">Prepared for</div><div style="font-weight:700">${esc(e.customer_name)}</div>${e.customer_email ? `<div class="muted">${esc(e.customer_email)}</div>` : ''}</div>
+      <div><div class="lab">Estimate date</div>${fd(e.issue_date)}</div><div><div class="lab">Valid until</div>${fd(e.expires_on)}</div></div>
+    <table><thead><tr><th>Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="tot"><div><span>Subtotal</span><span>${money(e.subtotal)}</span></div>${parseFloat(e.tax_amount) > 0 ? `<div><span>Sales tax (${parseFloat(e.tax_rate)}%)</span><span>${money(e.tax_amount)}</span></div>` : ''}
+      <div class="grand"><span>Total</span><span>${money(e.total)}</span></div></div>
+    ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
+    <div class="sign"><div>Accepted by (signature)</div><div>Date</div></div>
+    <p class="muted" style="margin-top:28px">This is an estimate, not an invoice. Final charges may differ if the work changes.</p>
+    <script>setTimeout(function(){window.print()},400)<\/script></body></html>`);
+  w.document.close();
 };
 
 // ════════════════════════════════════════════════════════════
@@ -14676,6 +14944,7 @@ window.onRptClientChange = function() {
       tile('pl', '📊 Profit &amp; Loss', 'Income minus expenses for the period'),
       tile('bs', '⚖️ Balance Sheet', 'Assets, liabilities and equity'),
       tile('tb', '📋 Trial Balance', 'Debits and credits by account'),
+      tile('cashflow', '💧 Cash Flow', 'Money in and out, by month'),
       tile('income-summary', '💰 Income', 'Money received, by category'),
       tile('expense-summary', '💸 Expenses', 'Spending, by category')
     ]).join('') + '</div>';
@@ -14738,6 +15007,18 @@ window.runReport = async function(type) {
     return;
   }
 
+  if (type === 'cashflow') {
+    try {
+      const [inc, paid, exp] = await Promise.all([
+        bizFetchAll(() => sb.from('income').select('income_date,category,amount,notes,reference').eq('client_id', clientId).gte('income_date', from).lte('income_date', to).order('id')),
+        bizFetchAll(() => sb.from('client_invoices').select('id,invoice_number,issue_date,paid_at,subtotal,tax_amount,total').eq('client_id', clientId).eq('status', 'paid').order('id')),
+        bizFetchAll(() => sb.from('expenses').select('expense_date,category,amount').eq('client_id', clientId).gte('expense_date', from).lte('expense_date', to).order('id'))
+      ]);
+      out.innerHTML = buildCashFlow(inc, paid, exp, from, to, clientName, dateLabel);
+    } catch (e) { out.innerHTML = `<div class="alert alert-red">${esc(e.message || 'Could not build the report.')}</div>`; }
+    return;
+  }
+
   // ── Business reports (journal-entry based) ────────────────
   const { data: coa, error: coaErr } = await sb.from('accounts')
     .select('id, account_number, name, type, subtype')
@@ -14781,6 +15062,53 @@ window.runReport = async function(type) {
 };
 
 // ── Individual report builders ───────────────────────────────
+// ── Cash Flow (money in and out by month; same rules as Transactions) ──
+function buildCashFlow(inc, paid, exp, from, to, client, dates) {
+  const months = [];
+  { let [y, m] = from.slice(0, 7).split('-').map(Number); const [ey, em] = to.slice(0, 7).split('-').map(Number);
+    while ((y < ey || (y === ey && m <= em)) && months.length < 60) { months.push(y + '-' + String(m).padStart(2, '0')); m++; if (m > 12) { m = 1; y++; } } }
+  const inRange = d => d && d >= from && d <= to;
+  const paidNums = new Set(paid.map(i => i.invoice_number));
+  const inRows = {}, outRows = {};
+  const add = (bag, name, date, amt) => { const k = String(date).slice(0, 7); if (!months.includes(k)) return; (bag[name] = bag[name] || {})[k] = ((bag[name] || {})[k] || 0) + amt; };
+  inc.filter(r => !(String(r.notes || '').startsWith('Auto-recorded from Invoice') && paidNums.has(r.reference)))
+     .forEach(r => { const d = String(r.income_date || ''); if (inRange(d)) add(inRows, r.category || 'Other income', d, parseFloat(r.amount || 0)); });
+  paid.forEach(i => { const d = bizInvoiceIncomeDate(i); if (!inRange(d)) return;
+    add(inRows, 'Sales (invoices)', d, parseFloat(i.subtotal || 0));
+    const tx = parseFloat(i.tax_amount || 0); if (tx) add(inRows, 'Sales tax collected (owed to the state)', d, tx); });
+  exp.forEach(e => { const d = String(e.expense_date || ''); if (inRange(d)) add(outRows, e.category || 'Uncategorized', d, parseFloat(e.amount || 0)); });
+  const sumRow = (o, k) => Object.values(o).reduce((s, r) => s + (r[k] || 0), 0);
+  const tot = r => months.reduce((s, k) => s + (r[k] || 0), 0);
+  const names = o => Object.keys(o).sort((a, b) => tot(o[b]) - tot(o[a]) || a.localeCompare(b));
+  const label = k => { const [y, m] = k.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }); };
+  const th = 'padding:6px 8px;border-bottom:2px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;text-align:right;white-space:nowrap';
+  const td = (v, b, c) => `<td style="padding:5px 8px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;${b ? 'font-weight:700;' : ''}${c ? 'color:' + c + ';' : ''}">${fmtAmt(v)}</td>`;
+  const sec = t => `<tr><td colspan="${months.length + 2}" style="padding:12px 8px 4px;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border-top:1px solid var(--border)">${t}</td></tr>`;
+  const line = (n, r) => `<tr><td style="padding:5px 8px 5px 24px">${esc(n)}</td>${months.map(k => td(r[k] || 0)).join('')}${td(tot(r), true)}</tr>`;
+  const totalRow = (t, vals, color) => `<tr><td style="padding:8px;font-weight:700;border-top:2px solid var(--border)">${t}</td>${vals.map((v, i) => td(v, true, color).replace('<td ', `<td data-t="1" `).replace('style="', 'style="border-top:2px solid var(--border);')).join('')}${''}</tr>`;
+  const inTot = months.map(k => sumRow(inRows, k)), outTot = months.map(k => sumRow(outRows, k));
+  const net = months.map((_, i) => inTot[i] - outTot[i]);
+  let run = 0; const running = net.map(v => (run += v));
+  const sum = a => a.reduce((s, v) => s + v, 0);
+  const green = 'var(--green)', red = 'var(--red)';
+  const inN = names(inRows), outN = names(outRows);
+  const body = !inN.length && !outN.length
+    ? `<tr><td style="padding:24px;text-align:center;color:var(--muted)" colspan="${months.length + 2}">No money in or out was recorded in this period.</td></tr>`
+    : sec('Money in') + (inN.length ? inN.map(n => line(n, inRows[n])).join('') : `<tr><td style="padding:5px 8px 5px 24px;color:var(--muted)" colspan="${months.length + 2}">None</td></tr>`)
+      + totalRow('Total money in', [...inTot, sum(inTot)], green)
+      + sec('Money out') + (outN.length ? outN.map(n => line(n, outRows[n])).join('') : `<tr><td style="padding:5px 8px 5px 24px;color:var(--muted)" colspan="${months.length + 2}">None</td></tr>`)
+      + totalRow('Total money out', [...outTot, sum(outTot)], red)
+      + totalRow('Net cash flow (in minus out)', [...net, sum(net)], null)
+      + `<tr><td style="padding:5px 8px;color:var(--muted)">Running total</td>${running.map(v => td(v, false, 'var(--muted)')).join('')}<td></td></tr>`;
+  return `<div class="card"><div class="card-body" style="padding:24px">
+    ${rptHeader('Cash Flow', client, dates)}
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr><th style="${th};text-align:left">&nbsp;</th>${months.map(k => `<th style="${th}">${label(k)}</th>`).join('')}<th style="${th}">Total</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
+    <div style="font-size:11.5px;color:var(--muted);margin-top:14px;line-height:1.5">Counts money by the date it was received or spent: income entries and paid invoices (by paid date), and expenses by expense date. Sales tax collected is shown on its own line because it is owed to the state. This is a summary of the records entered in LedgerFlow, not a bank balance.</div>
+  </div></div>`;
+}
+
 function buildIncomeSummary(rows, client, dates) {
   const byCategory = {};
   let grand = 0;
