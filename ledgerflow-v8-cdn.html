@@ -1573,7 +1573,8 @@ function buildStaffMenu() {
   const reports = byScreen(firm, 'reports'), adminInv = byScreen(firm, 'adminInvoices'), rw = $('nav-routeworth-btn'), dq = $('nav-doc-queue-btn');
   work.prepend(work.querySelector('.nav-label'));
   work.insertBefore(reports, $('nav-payroll-btn'));
-  work.append(dq, rw);
+  const fTime = mk('firmtime', '⏱', 'Time Tracking', 'nav-s-firm-time');
+  work.append(dq, fTime, rw);
 
   // 4) Firm Settings
   firm.querySelector('.nav-label').textContent = 'Firm Settings';
@@ -1771,6 +1772,9 @@ function renderScreen(screen) {
       break;
     case 'firmservices':
       renderFirmServices(container);
+      break;
+    case 'firmtime':
+      renderFirmTime(container);
       break;
     case 'firmexpenses':
       renderFirmExpenses(container);
@@ -9957,6 +9961,190 @@ window.snapReceipt = function () {
   });
   document.body.appendChild(inp);
   inp.click();
+};
+
+// ════════════════════════════════════════════════════════════
+//  FIRM TIME TRACKING (staff hours per client; timer; bill as a firm charge)
+// ════════════════════════════════════════════════════════════
+function ftClients() { return (STATE.clientRows || []).filter(r => r.status !== 'inactive' && !r.is_firm).sort((a, b) => String(a.full_name).localeCompare(String(b.full_name))); }
+function ftClientName(id) { const c = (STATE.clientRows || []).find(r => r.id === id); return c ? c.full_name : ''; }
+function ftClientSelect(id, selected, withInternal) {
+  return `<select id="${id}" class="input">${withInternal ? `<option value="">Internal firm work (not billable)</option>` : `<option value="">— Choose a client —</option>`}${ftClients().map(c => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.full_name)}</option>`).join('')}</select>`;
+}
+function ftRefresh() { renderFirmTime(document.getElementById('screen-container')); }
+
+async function renderFirmTime(container) {
+  if (window._ttTick) { clearInterval(window._ttTick); window._ttTick = null; }
+  const btns = `<button class="btn btn-primary" onclick="openFirmTimeModal()">+ Add Time</button>`;
+  container.innerHTML = pageShell('Time Tracking', 'Firm — hours worked for clients', btns, '<div class="loading-block"><span class="spinner"></span> Loading time…</div>');
+  const { data, error } = await sb.from('firm_time_entries').select('*').order('entry_date', { ascending: false }).order('created_at', { ascending: false }).limit(1000);
+  if (error) { container.innerHTML = pageShell('Time Tracking', 'Firm', btns, `<div class="alert alert-red" style="margin:28px">${esc(error.message)}</div>`); return; }
+  const list = data || [];
+  window._ftEntries = list;
+  const me = STATE.user?.id;
+  const myTimer = list.find(e => e.timer_started_at && e.staff_user_id === me);
+  const done = list.filter(e => !e.timer_started_at);
+  const unbilled = done.filter(e => e.billable && !e.billing_id && Number(e.hours) > 0);
+  const filter = window._ftFilter || 'all', cf = window._ftClientFilter || '';
+  const shown = list.filter(e => (!cf || (cf === '__internal' ? !e.client_id : e.client_id === cf)) &&
+    (filter === 'mine' ? e.staff_user_id === me : filter === 'unbilled' ? (e.billable && !e.billing_id) : filter === 'billed' ? !!e.billing_id : true));
+  const amt = e => ttRound2(Number(e.hours) * Number(e.hourly_rate));
+  const wkStart = (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+  const myWeek = done.filter(e => e.entry_date >= wkStart && e.staff_user_id === me).reduce((s, e) => s + Number(e.hours), 0);
+  const unHours = unbilled.reduce((s, e) => s + Number(e.hours), 0), unValue = unbilled.reduce((s, e) => s + amt(e), 0);
+  const lastRateFor = cid => ((done.find(e => e.client_id === cid && Number(e.hourly_rate) > 0) || done.find(e => Number(e.hourly_rate) > 0) || {}).hourly_rate) || '';
+  window._ftLastRate = lastRateFor;
+  const tile = (lab, val, sub) => `<div class="card"><div class="card-body" style="padding:16px"><div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.06em">${lab}</div><div style="font-size:26px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums">${val}</div><div style="font-size:11.5px;color:var(--muted);margin-top:2px">${sub}</div></div></div>`;
+  const preClient = STATE.selectedClientId || '';
+
+  const timerCard = myTimer
+    ? `<div class="card" style="margin-bottom:24px;border:2px solid var(--green)"><div class="card-body" style="padding:16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between">
+        <div style="min-width:0"><div style="font-size:11px;font-weight:700;color:var(--green);letter-spacing:.06em">⏱ YOUR TIMER IS RUNNING</div>
+          <div style="font-weight:600;margin-top:2px;overflow-wrap:anywhere">${esc(myTimer.description || 'No description')} — ${esc(ftClientName(myTimer.client_id) || 'Internal')}</div>
+          <div style="font-size:12px;color:var(--muted)">${myTimer.billable ? ttMoney(myTimer.hourly_rate) + ' per hour' : 'Not billable'}</div></div>
+        <div style="display:flex;align-items:center;gap:14px"><span id="tt-elapsed" style="font-size:28px;font-weight:700;font-variant-numeric:tabular-nums">${ttElapsedText(myTimer.timer_started_at)}</span>
+          <button class="btn btn-primary" onclick="ftStop('${esc(myTimer.id)}')">⏹ Stop</button>
+          <button class="btn btn-secondary" onclick="ftDiscard('${esc(myTimer.id)}')">Discard</button></div></div></div>`
+    : `<div class="card" style="margin-bottom:24px"><div class="card-h">⏱ Start a timer</div><div class="card-body" style="padding:16px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end">
+          <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Client</label>${ftClientSelect('ft-client', preClient, true)}</div>
+          <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">What are you working on?</label><input id="ft-desc" class="input" placeholder="e.g. IRS notice response"></div>
+          <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">Rate per hour ($)</label><input id="ft-rate" class="input" type="number" min="0" step="0.01" value="${esc(lastRateFor(preClient))}" placeholder="0.00"></div>
+          <div><button class="btn btn-primary" onclick="ftStart()" style="width:100%">▶ Start</button></div></div>
+        <div id="ft-err" style="color:var(--red);font-size:13px;margin-top:8px"></div></div></div>`;
+
+  const groups = {};
+  unbilled.forEach(e => { (groups[e.client_id] = groups[e.client_id] || { id: e.client_id, rows: [] }).rows.push(e); });
+  const gl = Object.values(groups);
+  const ready = gl.length ? `<div class="card" style="margin-bottom:24px"><div class="card-h">Ready to bill</div><div class="card-body" style="padding:0">
+    ${gl.map(g => { const h = g.rows.reduce((s, e) => s + Number(e.hours), 0), v = g.rows.reduce((s, e) => s + amt(e), 0);
+      return `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)">
+        <div style="min-width:0"><div style="font-weight:600;overflow-wrap:anywhere">${esc(ftClientName(g.id) || 'Client')}</div><div style="font-size:12px;color:var(--muted)">${g.rows.length} entr${g.rows.length === 1 ? 'y' : 'ies'} · ${ttFmtHours(h)} hours · ${ttMoney(v)}</div></div>
+        <button class="btn btn-secondary" onclick="ftBill('${esc(g.id)}')">🧾 Create firm charge</button></div>`; }).join('')}</div></div>` : '';
+
+  const chip = (k, l) => `<button onclick="window._ftFilter='${k}';ftRefresh()" class="btn ${filter === k ? 'btn-primary' : 'btn-secondary'}" style="padding:4px 12px;font-size:12px">${l}</button>`;
+  const act = (cls, onclick, label, title) => `<button onclick="${onclick}" title="${esc(title || label)}" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px;${cls}">${label}</button>`;
+  const table = !shown.length ? `<div class="empty" style="padding:32px 20px"><div class="empty-icon">⏱</div>${list.length ? 'Nothing matches this filter.' : 'No time yet. Start a timer above or click “+ Add Time”.'}</div>`
+    : `<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Date</th><th>Client</th><th>Who</th><th>What</th><th style="text-align:right">Hours</th><th style="text-align:right">Rate</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>
+    ${shown.map(e => { const id = esc(e.id), running = !!e.timer_started_at;
+      const st = running ? '<span style="color:var(--green);font-weight:700;font-size:11px">⏱ Running</span>' : e.billing_id ? '<span style="color:var(--gold);font-weight:700;font-size:11px">🧾 Billed</span>' : e.billable ? '<span style="color:var(--navy);font-weight:700;font-size:11px">Unbilled</span>' : '<span style="color:var(--muted);font-size:11px">Not billable</span>';
+      return `<tr><td style="white-space:nowrap;font-size:12px">${esc(ttFmtDate(e.entry_date))}</td><td style="font-weight:500">${esc(ftClientName(e.client_id) || 'Internal')}</td><td style="font-size:12px;color:var(--muted)">${esc((e.staff_label || '').split('@')[0])}</td>
+        <td style="overflow-wrap:anywhere;max-width:260px">${esc(e.description || '')}</td><td style="text-align:right;font-variant-numeric:tabular-nums">${running ? '—' : ttFmtHours(e.hours)}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${e.billable ? ttMoney(e.hourly_rate) : '—'}</td><td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600">${e.billable && !running ? ttMoney(amt(e)) : '—'}</td><td>${st}</td>
+        <td style="white-space:nowrap">${running ? '' : e.billing_id ? act('color:var(--navy)', `navigateTo('adminInvoices')`, 'Invoices', 'Open Invoices (Firm)') : act('', `openFirmTimeModal('${id}')`, '✏️', 'Edit') + act('color:var(--red)', `ftDelete('${id}')`, '🗑', 'Delete')}</td></tr>`; }).join('')}</tbody></table></div>`;
+
+  container.innerHTML = pageShell('Time Tracking', 'Firm — hours worked for clients', btns, `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px">
+      ${tile('MY HOURS THIS WEEK', ttFmtHours(myWeek) + ' h', 'logged by you since Monday')}
+      ${tile('UNBILLED HOURS', ttFmtHours(unHours) + ' h', 'all staff, billable')}
+      ${tile('UNBILLED VALUE', ttMoney(unValue), 'ready to bill')}</div>
+    ${timerCard}${ready}
+    <div class="card"><div class="card-h" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center"><span>Time entries</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select class="input" style="width:auto;font-size:12px;padding:4px 8px" onchange="window._ftClientFilter=this.value;ftRefresh()"><option value="">All clients</option><option value="__internal" ${cf === '__internal' ? 'selected' : ''}>Internal</option>${ftClients().map(c => `<option value="${esc(c.id)}" ${c.id === cf ? 'selected' : ''}>${esc(c.full_name)}</option>`).join('')}</select>
+      ${chip('all', 'All')}${chip('mine', 'Mine')}${chip('unbilled', 'Unbilled')}${chip('billed', 'Billed')}</span></div><div class="card-body" style="padding:0">${table}</div></div>`);
+  const runForClock = myTimer;
+  if (runForClock) window._ttTick = setInterval(() => { const el = document.getElementById('tt-elapsed'); if (!el) { clearInterval(window._ttTick); window._ttTick = null; return; } el.textContent = ttElapsedText(runForClock.timer_started_at); }, 1000);
+}
+
+window.ftStart = async function () {
+  const errEl = document.getElementById('ft-err');
+  const cid = document.getElementById('ft-client')?.value || null;
+  const desc = document.getElementById('ft-desc')?.value.trim() || '';
+  const rate = parseFloat(document.getElementById('ft-rate')?.value);
+  if (!desc) { errEl.textContent = 'Please say what you are working on.'; return; }
+  if (cid && !(rate >= 0)) { errEl.textContent = 'Please enter the rate per hour (0 if none).'; return; }
+  const { error } = await sb.from('firm_time_entries').insert({ client_id: cid, staff_user_id: STATE.user?.id, staff_label: STATE.user?.email || null, entry_date: estToday(), description: desc, hours: 0, hourly_rate: cid ? rate : 0, billable: !!cid, timer_started_at: new Date().toISOString() });
+  if (error) { errEl.textContent = error.code === '23505' ? 'You already have a timer running. Stop it first.' : 'Could not start: ' + error.message; return; }
+  ftRefresh();
+};
+window.ftStop = async function (id) {
+  const e = (window._ftEntries || []).find(x => x.id === id);
+  if (!e?.timer_started_at) { ftRefresh(); return; }
+  const raw = (Date.now() - new Date(e.timer_started_at).getTime()) / 3600000;
+  const hours = Math.min(24, Math.max(0.01, Math.ceil(raw * 100) / 100));
+  const { error } = await sb.from('firm_time_entries').update({ hours, timer_started_at: null }).eq('id', id);
+  if (error) { showToast('Could not stop the timer: ' + error.message, 'red'); return; }
+  showToast('Saved ' + ttFmtHours(hours) + ' hours.' + (raw > 24 ? ' (Capped at 24 hours — please check.)' : ''), 'green');
+  ftRefresh();
+};
+window.ftDiscard = async function (id) {
+  if (!confirm('Discard this timer without saving any time?')) return;
+  const { error } = await sb.from('firm_time_entries').delete().eq('id', id);
+  if (error) { showToast('Could not discard: ' + error.message, 'red'); return; }
+  ftRefresh();
+};
+window.ftDelete = async function (id) {
+  if (!confirm('Delete this time entry? This cannot be undone.')) return;
+  const { error } = await sb.from('firm_time_entries').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  ftRefresh();
+};
+
+function ftEnsureModal() {
+  if (document.getElementById('ft-modal')) return;
+  const st = document.createElement('style'); st.textContent = '#ft-modal[hidden]{display:none!important}'; document.head.appendChild(st);
+  const el = document.createElement('div');
+  el.id = 'ft-modal'; el.hidden = true;
+  el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px';
+  el.innerHTML = `<div style="background:var(--surface);border-radius:12px;width:100%;max-width:520px;max-height:90vh;overflow-y:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:20px 24px;border-bottom:1px solid var(--border)"><div style="font-weight:700;font-size:16px" id="ft-modal-title">Add Time</div>
+    <button onclick="document.getElementById('ft-modal').hidden=true" style="font-size:20px;color:var(--muted);background:none;border:none;cursor:pointer">✕</button></div><div style="padding:24px" id="ft-modal-body"></div></div>`;
+  document.body.appendChild(el);
+}
+window.openFirmTimeModal = function (id) {
+  ftEnsureModal();
+  const e = id ? (window._ftEntries || []).find(x => x.id === id) : null;
+  if (id && !e) { showToast('Could not load that entry.', 'red'); return; }
+  const pre = e ? e.client_id : (STATE.selectedClientId || '');
+  const lab = t => `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">${t}</label>`;
+  document.getElementById('ft-modal-title').textContent = e ? 'Edit Time' : 'Add Time';
+  document.getElementById('ft-modal-body').innerHTML = `
+    <div style="margin-bottom:12px">${lab('Client')}${ftClientSelect('fm-client', pre, true)}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+      <div>${lab('Date')}<input id="fm-date" class="input" type="date" value="${esc(e?.entry_date || estToday())}"></div>
+      <div>${lab('Hours (1.5 or 1:30)')}<input id="fm-hours" class="input" inputmode="decimal" value="${e ? esc(ttFmtHours(e.hours)) : ''}" placeholder="1.50"></div></div>
+    <div style="margin-bottom:12px">${lab('What was done')}<input id="fm-desc" class="input" value="${esc(e?.description || '')}" placeholder="e.g. Prepared response to IRS notice"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;align-items:end">
+      <div>${lab('Rate per hour ($)')}<input id="fm-rate" class="input" type="number" min="0" step="0.01" value="${esc(e ? e.hourly_rate : (window._ftLastRate ? window._ftLastRate(pre) : ''))}" placeholder="0.00"></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;padding-bottom:8px"><input id="fm-bill" type="checkbox" ${(e ? e.billable : true) ? 'checked' : ''}> Billable to the client</label></div>
+    <div id="fm-err" style="color:var(--red);font-size:13px;margin-bottom:8px"></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn btn-secondary" onclick="document.getElementById('ft-modal').hidden=true">Cancel</button>
+      <button class="btn btn-primary" onclick="saveFirmTime('${esc(e?.id || '')}')">💾 Save</button></div>`;
+  document.getElementById('ft-modal').hidden = false;
+};
+window.saveFirmTime = async function (existingId) {
+  const errEl = document.getElementById('fm-err');
+  const cid = document.getElementById('fm-client')?.value || null;
+  const billable = !!document.getElementById('fm-bill')?.checked;
+  if (billable && !cid) { errEl.textContent = 'Choose the client, or untick Billable for internal work.'; return; }
+  const hours = ttParseHours(document.getElementById('fm-hours')?.value);
+  if (!(hours > 0) || hours > 24) { errEl.textContent = 'Please enter hours between 0.01 and 24 (for example 1.5 or 1:30).'; return; }
+  const desc = document.getElementById('fm-desc')?.value.trim() || '';
+  if (!desc) { errEl.textContent = 'Please say what was done.'; return; }
+  const rate = parseFloat(document.getElementById('fm-rate')?.value);
+  if (billable && !(rate > 0)) { errEl.textContent = 'Please enter the rate per hour (above zero for billable time).'; return; }
+  const payload = { client_id: cid, entry_date: document.getElementById('fm-date')?.value || estToday(), description: desc, hours, hourly_rate: billable ? rate : (rate >= 0 ? rate : 0), billable };
+  if (!existingId) { payload.staff_user_id = STATE.user?.id; payload.staff_label = STATE.user?.email || null; }
+  const { error } = existingId ? await sb.from('firm_time_entries').update(payload).eq('id', existingId) : await sb.from('firm_time_entries').insert(payload);
+  if (error) { errEl.textContent = 'Error: ' + error.message; return; }
+  document.getElementById('ft-modal').hidden = true;
+  ftRefresh();
+};
+
+window.ftBill = async function (clientId) {
+  const { data } = await sb.from('firm_time_entries').select('*').eq('client_id', clientId).eq('billable', true).is('billing_id', null).is('timer_started_at', null).order('entry_date').order('created_at');
+  const rows = (data || []).filter(e => Number(e.hours) > 0);
+  if (!rows.length) { showToast('Nothing left to bill for this client.', 'red'); ftRefresh(); return; }
+  const lines = rows.map(e => ({ description: ttFmtDate(e.entry_date) + ' — ' + (e.description || 'Professional services'), qty: ttRound2(e.hours), price: ttRound2(e.hourly_rate) }));
+  const total = ttRound2(lines.reduce((s, l) => s + ttRound2(l.qty * l.price), 0));
+  if (total <= 0) { showToast('The total is $0.00, so there is nothing to charge. Check the rates.', 'red'); return; }
+  if (!confirm(`Create an unpaid firm charge for ${ftClientName(clientId)}: ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}, ${ttMoney(total)}?`)) return;
+  const { data: bill, error } = await sb.from('client_billing').insert({ client_id: clientId, description: fcSummary(lines), amount: total, line_items: lines, discount_type: null, discount_value: 0, tax_rate: 0, due_date: null, status: 'unpaid' }).select('id,invoice_number').single();
+  if (error) { showToast('Could not create the charge: ' + error.message, 'red'); return; }
+  const { error: e2 } = await sb.from('firm_time_entries').update({ billing_id: bill.id }).in('id', rows.map(r => r.id));
+  if (e2) { await sb.from('client_billing').delete().eq('id', bill.id); showToast('Could not mark the time as billed, so the charge was not kept: ' + e2.message, 'red'); return; }
+  showToast('Firm charge ' + (bill.invoice_number || '') + ' created (unpaid). Open Invoices (Firm) to review, add tax or a discount, and email it.', 'green');
+  ftRefresh();
 };
 
 // ════════════════════════════════════════════════════════════
