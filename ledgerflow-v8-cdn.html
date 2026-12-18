@@ -9684,7 +9684,6 @@ window.estConvert = async function (id) {
 window.estPrint = async function (id) {
   const w = window.open('', '_blank');   // opened first so the browser does not block it
   if (!w) { showToast('Please allow pop-ups to print.', 'red'); return; }
-  w.document.write('<p style="font-family:sans-serif;padding:24px">Preparing your estimate…</p>');
   const { data: e } = await sb.from('client_estimates').select('*').eq('id', id).single();
   if (!e) { w.close(); showToast('Could not load the estimate.', 'red'); return; }
   const { data: c } = await sb.from('clients').select('full_name,email,phone,address,logo_url').eq('id', e.client_id).single();
@@ -9694,7 +9693,6 @@ window.estPrint = async function (id) {
   const money = n => '$' + parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fd = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '—';
   const rows = (Array.isArray(e.line_items) ? e.line_items : []).map(it => `<tr><td>${esc(it.description || '')}</td><td style="text-align:center">${esc(it.qty)}</td><td style="text-align:right">${money(it.rate)}</td><td style="text-align:right;font-weight:600">${money(it.amount)}</td></tr>`).join('');
-  w.document.open();
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Estimate ${esc(e.estimate_number)}</title><style>
     *{margin:0;padding:0;box-sizing:border-box}body{font-family:'Helvetica Neue',Arial,sans-serif;color:#1a1a2e;padding:48px;font-size:14px;line-height:1.5}
     .top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:32px}.big{font-size:30px;font-weight:800;color:#3f7a8c}
@@ -9716,8 +9714,8 @@ window.estPrint = async function (id) {
     ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
     <div class="sign"><div>Accepted by (signature)</div><div>Date</div></div>
     <p class="muted" style="margin-top:28px">This is an estimate, not an invoice. Final charges may differ if the work changes.</p>
-    <script>setTimeout(function(){window.print()},400)<\/script></body></html>`);
-  w.document.close();
+    </body></html>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 500);
 };
 
 // ════════════════════════════════════════════════════════════
