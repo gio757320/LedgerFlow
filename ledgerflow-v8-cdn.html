@@ -3561,6 +3561,167 @@ function renderBizComingSoon(container, key) {
     </div>`);
 }
 
+window.downloadInvoicePdf = async function(invId) {
+  // Open the tab first: Safari blocks pop-ups opened after waiting for data.
+  const win = window.open('', '_blank');
+  if (!win) { showToast('Allow pop-ups to download PDF', 'gold'); return; }
+  const { data: inv } = await sb.from('client_invoices').select('*').eq('id', invId).single();
+  if (!inv) { win.close(); showToast('Could not load invoice', 'red'); return; }
+  // The business that owns this invoice (works from any screen, for clients and staff)
+  const { data: c0 } = await sb.from('clients').select('full_name,email,phone,address,logo_url').eq('id', inv.client_id).single();
+  const c = c0 || STATE.clientRow || {};
+
+  const businessName = c.full_name || 'Your Business';
+  const businessEmail = c.email || '';
+  const businessPhone = c.phone || '';
+  const businessAddress = c.address || '';
+
+  // Fetch logo for the invoice header (same as admin preview)
+  let logoHtml = '';
+  if (c.logo_url) {
+    try {
+      const { data: urlData } = await sb.storage.from('client-logos').createSignedUrl(c.logo_url, 3600);
+      if (urlData?.signedUrl) {
+        logoHtml = `<img src="${urlData.signedUrl}" style="max-height:72px;max-width:220px;object-fit:contain;display:block;margin-bottom:8px">`;
+      }
+    } catch(e) {}
+  }
+  if (!logoHtml) {
+    const initials = businessName.split(' ').map(w=>w[0]).join('').toUpperCase().slice(0,2) || '?';
+    const hue = Math.abs(businessName.split('').reduce((h,ch)=>((h<<5)-h)+ch.charCodeAt(0),0)) % 360;
+    logoHtml = `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" style="margin-bottom:8px"><rect width="56" height="56" rx="8" fill="hsl(${hue},55%,45%)"/><text x="28" y="37" text-anchor="middle" font-family="Arial,sans-serif" font-size="20" font-weight="800" fill="#fff">${initials}</text></svg>`;
+  }
+
+  const statusColor = { draft:'#888', sent:'#d97706', paid:'#16a34a', void:'#dc2626' }[inv.status] || '#888';
+  const lineItems = Array.isArray(inv.line_items) ? inv.line_items : [];
+  const fmtMoney = n => '$' + parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtDate = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month:'long', day:'numeric', year:'numeric' }) : '—';
+
+  const lineRows = lineItems.map(it => {
+    const qty = it.quantity || it.qty || 1;
+    const unitPrice = it.unit_price != null ? it.unit_price : (it.rate != null ? it.rate : (it.amount != null ? it.amount / qty : null));
+    const amount = it.amount != null ? it.amount : (unitPrice != null ? unitPrice * qty : null);
+    return `
+    <tr>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0">${it.description || ''}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:center">${qty}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:right">${fmtMoney(unitPrice)}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:right;font-weight:600">${fmtMoney(amount)}</td>
+    </tr>`;
+  }).join('');
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Invoice ${esc(inv.invoice_number)}</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #1a1a2e; background:#fff; padding:48px; font-size:14px; line-height:1.5; }
+  .header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:48px; }
+  .firm-name { font-size:26px; font-weight:800; color:#1a1a2e; letter-spacing:-0.5px; }
+  .firm-name span { color:#d4a843; }
+  .firm-details { font-size:12px; color:#666; margin-top:6px; line-height:1.6; }
+  .invoice-meta { text-align:right; }
+  .invoice-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; }
+  .invoice-number { font-size:28px; font-weight:800; color:#1a1a2e; margin:4px 0; }
+  .status-badge { display:inline-block; padding:3px 12px; border-radius:20px; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#fff; background:${statusColor}; margin-top:4px; }
+  .divider { border:none; border-top:2px solid #d4a843; margin:0 0 32px 0; }
+  .bill-section { display:flex; justify-content:space-between; margin-bottom:32px; }
+  .bill-block { }
+  .bill-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; margin-bottom:6px; }
+  .bill-name { font-size:16px; font-weight:700; color:#1a1a2e; }
+  .bill-detail { font-size:13px; color:#555; }
+  .dates { display:flex; gap:48px; }
+  .date-item { }
+  .date-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; margin-bottom:4px; }
+  .date-value { font-size:14px; font-weight:600; color:#1a1a2e; }
+  table { width:100%; border-collapse:collapse; margin-bottom:24px; }
+  thead tr { background:#1a1a2e; color:#fff; }
+  thead th { padding:12px; text-align:left; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+  thead th:last-child, thead th:nth-child(3) { text-align:right; }
+  thead th:nth-child(2) { text-align:center; }
+  tbody tr:last-child td { border-bottom:none; }
+  .totals { margin-left:auto; width:280px; }
+  .totals-row { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #f0f0f0; font-size:14px; }
+  .totals-row.total { border-bottom:none; border-top:2px solid #1a1a2e; padding-top:12px; margin-top:4px; font-size:17px; font-weight:800; color:#1a1a2e; }
+  .notes { margin-top:40px; padding:16px; background:#f9f7f0; border-left:4px solid #d4a843; border-radius:4px; }
+  .notes-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; margin-bottom:6px; }
+  .footer { margin-top:56px; padding-top:20px; border-top:1px solid #eee; display:flex; justify-content:space-between; font-size:11px; color:#aaa; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    ${logoHtml}
+    <div class="firm-name">${esc(businessName)}</div>
+    <div class="firm-details">
+      ${businessEmail ? businessEmail + '<br>' : ''}
+      ${businessPhone ? businessPhone + '<br>' : ''}
+      ${businessAddress || ''}
+    </div>
+  </div>
+  <div class="invoice-meta">
+    <div class="invoice-label">Invoice</div>
+    <div class="invoice-number">${esc(inv.invoice_number)}</div>
+    <span class="status-badge">${inv.status}</span>
+  </div>
+</div>
+
+<hr class="divider">
+
+<div class="bill-section">
+  <div class="bill-block">
+    <div class="bill-label">Bill To</div>
+    <div class="bill-name">${esc(inv.customer_name)}</div>
+    ${inv.customer_email ? `<div class="bill-detail">${esc(inv.customer_email)}</div>` : ''}
+  </div>
+  <div class="dates">
+    <div class="date-item">
+      <div class="date-label">Issue Date</div>
+      <div class="date-value">${fmtDate(inv.issue_date)}</div>
+    </div>
+    ${inv.due_date ? `<div class="date-item">
+      <div class="date-label">Due Date</div>
+      <div class="date-value">${fmtDate(inv.due_date)}</div>
+    </div>` : ''}
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Description</th>
+      <th style="text-align:center">Qty</th>
+      <th style="text-align:right">Rate</th>
+      <th style="text-align:right">Amount</th>
+    </tr>
+  </thead>
+  <tbody>${lineRows}</tbody>
+</table>
+
+<div class="totals">
+  <div class="totals-row"><span>Subtotal</span><span>${fmtMoney(inv.subtotal)}</span></div>
+  ${parseFloat(inv.tax_rate) > 0 ? `<div class="totals-row"><span>Tax (${inv.tax_rate}%)</span><span>${fmtMoney(inv.tax_amount)}</span></div>` : ''}
+  <div class="totals-row total"><span>Total Due</span><span>${fmtMoney(inv.total)}</span></div>
+</div>
+
+${inv.notes ? `<div class="notes"><div class="notes-label">Notes</div>${esc(inv.notes)}</div>` : ''}
+
+<div class="footer">
+  <span>Thank you for your business!</span>
+  <span>Powered by LedgerFlow</span>
+</div>
+</body>
+</html>`;
+
+  // Open in a new tab so the browser print dialog can save as PDF
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  setTimeout(() => win.print(), 600);
+};
+
 async function renderClientPortalDashboard(container) {
   const c = STATE.clientRow;
   if (!c) {
@@ -4286,162 +4447,6 @@ async function renderClientPortalDashboard(container) {
     await loadInvoices();
   };
 
-  window.downloadInvoicePdf = async function(invId) {
-    const { data: inv } = await sb.from('client_invoices').select('*').eq('id', invId).single();
-    if (!inv) { showToast('Could not load invoice', 'red'); return; }
-
-    const businessName = c.full_name || 'Your Business';
-    const businessEmail = c.email || '';
-    const businessPhone = c.phone || '';
-    const businessAddress = c.address || '';
-
-    // Fetch logo for the invoice header (same as admin preview)
-    let logoHtml = '';
-    if (c.logo_url) {
-      try {
-        const { data: urlData } = await sb.storage.from('client-logos').createSignedUrl(c.logo_url, 3600);
-        if (urlData?.signedUrl) {
-          logoHtml = `<img src="${urlData.signedUrl}" style="max-height:72px;max-width:220px;object-fit:contain;display:block;margin-bottom:8px">`;
-        }
-      } catch(e) {}
-    }
-    if (!logoHtml) {
-      const initials = businessName.split(' ').map(w=>w[0]).join('').toUpperCase().slice(0,2) || '?';
-      const hue = Math.abs(businessName.split('').reduce((h,ch)=>((h<<5)-h)+ch.charCodeAt(0),0)) % 360;
-      logoHtml = `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" style="margin-bottom:8px"><rect width="56" height="56" rx="8" fill="hsl(${hue},55%,45%)"/><text x="28" y="37" text-anchor="middle" font-family="Arial,sans-serif" font-size="20" font-weight="800" fill="#fff">${initials}</text></svg>`;
-    }
-
-    const statusColor = { draft:'#888', sent:'#d97706', paid:'#16a34a', void:'#dc2626' }[inv.status] || '#888';
-    const lineItems = Array.isArray(inv.line_items) ? inv.line_items : [];
-    const fmtMoney = n => '$' + parseFloat(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const fmtDate = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month:'long', day:'numeric', year:'numeric' }) : '—';
-
-    const lineRows = lineItems.map(it => {
-      const qty = it.quantity || it.qty || 1;
-      const unitPrice = it.unit_price != null ? it.unit_price : (it.rate != null ? it.rate : (it.amount != null ? it.amount / qty : null));
-      const amount = it.amount != null ? it.amount : (unitPrice != null ? unitPrice * qty : null);
-      return `
-      <tr>
-        <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0">${it.description || ''}</td>
-        <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:center">${qty}</td>
-        <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:right">${fmtMoney(unitPrice)}</td>
-        <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;text-align:right;font-weight:600">${fmtMoney(amount)}</td>
-      </tr>`;
-    }).join('');
-
-    const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Invoice ${esc(inv.invoice_number)}</title>
-  <style>
-    * { margin:0; padding:0; box-sizing:border-box; }
-    body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #1a1a2e; background:#fff; padding:48px; font-size:14px; line-height:1.5; }
-    .header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:48px; }
-    .firm-name { font-size:26px; font-weight:800; color:#1a1a2e; letter-spacing:-0.5px; }
-    .firm-name span { color:#d4a843; }
-    .firm-details { font-size:12px; color:#666; margin-top:6px; line-height:1.6; }
-    .invoice-meta { text-align:right; }
-    .invoice-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; }
-    .invoice-number { font-size:28px; font-weight:800; color:#1a1a2e; margin:4px 0; }
-    .status-badge { display:inline-block; padding:3px 12px; border-radius:20px; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#fff; background:${statusColor}; margin-top:4px; }
-    .divider { border:none; border-top:2px solid #d4a843; margin:0 0 32px 0; }
-    .bill-section { display:flex; justify-content:space-between; margin-bottom:32px; }
-    .bill-block { }
-    .bill-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; margin-bottom:6px; }
-    .bill-name { font-size:16px; font-weight:700; color:#1a1a2e; }
-    .bill-detail { font-size:13px; color:#555; }
-    .dates { display:flex; gap:48px; }
-    .date-item { }
-    .date-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; margin-bottom:4px; }
-    .date-value { font-size:14px; font-weight:600; color:#1a1a2e; }
-    table { width:100%; border-collapse:collapse; margin-bottom:24px; }
-    thead tr { background:#1a1a2e; color:#fff; }
-    thead th { padding:12px; text-align:left; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
-    thead th:last-child, thead th:nth-child(3) { text-align:right; }
-    thead th:nth-child(2) { text-align:center; }
-    tbody tr:last-child td { border-bottom:none; }
-    .totals { margin-left:auto; width:280px; }
-    .totals-row { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #f0f0f0; font-size:14px; }
-    .totals-row.total { border-bottom:none; border-top:2px solid #1a1a2e; padding-top:12px; margin-top:4px; font-size:17px; font-weight:800; color:#1a1a2e; }
-    .notes { margin-top:40px; padding:16px; background:#f9f7f0; border-left:4px solid #d4a843; border-radius:4px; }
-    .notes-label { font-size:11px; font-weight:700; color:#888; letter-spacing:.08em; text-transform:uppercase; margin-bottom:6px; }
-    .footer { margin-top:56px; padding-top:20px; border-top:1px solid #eee; display:flex; justify-content:space-between; font-size:11px; color:#aaa; }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      ${logoHtml}
-      <div class="firm-name">${esc(businessName)}</div>
-      <div class="firm-details">
-        ${businessEmail ? businessEmail + '<br>' : ''}
-        ${businessPhone ? businessPhone + '<br>' : ''}
-        ${businessAddress || ''}
-      </div>
-    </div>
-    <div class="invoice-meta">
-      <div class="invoice-label">Invoice</div>
-      <div class="invoice-number">${esc(inv.invoice_number)}</div>
-      <span class="status-badge">${inv.status}</span>
-    </div>
-  </div>
-
-  <hr class="divider">
-
-  <div class="bill-section">
-    <div class="bill-block">
-      <div class="bill-label">Bill To</div>
-      <div class="bill-name">${esc(inv.customer_name)}</div>
-      ${inv.customer_email ? `<div class="bill-detail">${esc(inv.customer_email)}</div>` : ''}
-    </div>
-    <div class="dates">
-      <div class="date-item">
-        <div class="date-label">Issue Date</div>
-        <div class="date-value">${fmtDate(inv.issue_date)}</div>
-      </div>
-      ${inv.due_date ? `<div class="date-item">
-        <div class="date-label">Due Date</div>
-        <div class="date-value">${fmtDate(inv.due_date)}</div>
-      </div>` : ''}
-    </div>
-  </div>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Description</th>
-        <th style="text-align:center">Qty</th>
-        <th style="text-align:right">Rate</th>
-        <th style="text-align:right">Amount</th>
-      </tr>
-    </thead>
-    <tbody>${lineRows}</tbody>
-  </table>
-
-  <div class="totals">
-    <div class="totals-row"><span>Subtotal</span><span>${fmtMoney(inv.subtotal)}</span></div>
-    ${parseFloat(inv.tax_rate) > 0 ? `<div class="totals-row"><span>Tax (${inv.tax_rate}%)</span><span>${fmtMoney(inv.tax_amount)}</span></div>` : ''}
-    <div class="totals-row total"><span>Total Due</span><span>${fmtMoney(inv.total)}</span></div>
-  </div>
-
-  ${inv.notes ? `<div class="notes"><div class="notes-label">Notes</div>${esc(inv.notes)}</div>` : ''}
-
-  <div class="footer">
-    <span>Thank you for your business!</span>
-    <span>Powered by LedgerFlow</span>
-  </div>
-</body>
-</html>`;
-
-    // Open in a new tab so the browser print dialog can save as PDF
-    const win = window.open('', '_blank');
-    if (!win) { showToast('Allow pop-ups to download PDF', 'gold'); return; }
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 600);
-  };
 
   // Upload files
   document.getElementById('doc-upload-input').addEventListener('change', async (e) => {
