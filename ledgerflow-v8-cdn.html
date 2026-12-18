@@ -9748,6 +9748,27 @@ function ttParseHours(v) {
   else h = parseFloat(v);
   return ttRound2(h);
 }
+function ttCalcFromTimes(st, en) {
+  const p = v => { const m = /^(\d{1,2}):(\d{2})/.exec(v || ''); return m ? (+m[1]) * 60 + (+m[2]) : NaN; };
+  const a = p(st), b = p(en);
+  if (isNaN(a) || isNaN(b) || b <= a) return NaN;
+  return ttRound2((b - a) / 60);
+}
+function ttFmtClock(v) { const m = /^(\d{1,2}):(\d{2})/.exec(v || ''); if (!m) return ''; const h = +m[1]; return ((h % 12) || 12) + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM'); }
+function ttRangeText(e) { return e && e.start_time && e.end_time ? ttFmtClock(e.start_time) + '–' + ttFmtClock(e.end_time) : ''; }
+window.ttTimesChanged = function (pfx) {
+  const st = document.getElementById(pfx + '-start')?.value, en = document.getElementById(pfx + '-end')?.value, h = document.getElementById(pfx + '-hours');
+  if (!h) return;
+  if (st && en) { const v = ttCalcFromTimes(st, en); h.value = isNaN(v) ? '' : ttFmtHours(v); h.readOnly = true; h.style.background = 'var(--bg)'; }
+  else { h.readOnly = false; h.style.background = ''; }
+};
+function ttTimesRow(pfx, e) {
+  const lab = t => `<label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">${t}</label>`;
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+    <div>${lab('Start time (optional)')}<input id="${pfx}-start" class="input" type="time" value="${esc(e?.start_time ? String(e.start_time).slice(0, 5) : '')}" oninput="ttTimesChanged('${pfx}')"></div>
+    <div>${lab('End time (optional)')}<input id="${pfx}-end" class="input" type="time" value="${esc(e?.end_time ? String(e.end_time).slice(0, 5) : '')}" oninput="ttTimesChanged('${pfx}')"></div></div>
+  <div style="font-size:11.5px;color:var(--muted);margin:-6px 0 12px">Fill both times and the hours are worked out for you. Or leave them empty and type the hours.</div>`;
+}
 function ttElapsedText(startIso) {
   const s = Math.max(0, Math.floor((Date.now() - new Date(startIso).getTime()) / 1000));
   return String(Math.floor(s / 3600)).padStart(2, '0') + ':' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
@@ -9818,7 +9839,7 @@ async function renderTimeTracking(container) {
     : `<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Date</th><th>Customer</th><th>What</th><th style="text-align:right">Hours</th><th style="text-align:right">Rate</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>
       ${shown.map(e => { const id = esc(e.id);
         const st = e.invoice_id ? '<span style="color:var(--gold);font-weight:700;font-size:11px">🧾 Billed</span>' : (e.billable ? '<span style="color:var(--navy);font-weight:700;font-size:11px">Unbilled</span>' : '<span style="color:var(--muted);font-size:11px">Not billable</span>');
-        return `<tr><td style="white-space:nowrap;font-size:12px">${esc(ttFmtDate(e.entry_date))}</td><td style="font-weight:500">${esc(e.customer_name || '—')}</td><td style="overflow-wrap:anywhere;max-width:280px">${esc(e.description || '')}</td>
+        return `<tr><td style="white-space:nowrap;font-size:12px">${esc(ttFmtDate(e.entry_date))}${ttRangeText(e) ? `<div style="font-size:10.5px;color:var(--muted)">${esc(ttRangeText(e))}</div>` : ''}</td><td style="font-weight:500">${esc(e.customer_name || '—')}</td><td style="overflow-wrap:anywhere;max-width:280px">${esc(e.description || '')}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">${ttFmtHours(e.hours)}</td><td style="text-align:right;font-variant-numeric:tabular-nums">${e.billable ? ttMoney(e.hourly_rate) : '—'}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600">${e.billable ? ttMoney(amt(e)) : '—'}</td><td>${st}</td>
           <td style="white-space:nowrap">${e.invoice_id ? act('color:var(--navy)', `navigateTo('invoices')`, 'Invoices', 'Open Invoices') : act('', `openTimeModal('${id}')`, '✏️', 'Edit') + act('color:var(--red)', `ttDelete('${id}')`, '🗑', 'Delete')}</td></tr>`; }).join('')}</tbody></table></div>`;
@@ -9892,6 +9913,7 @@ window.openTimeModal = function (id) {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
       <div>${lab('Date')}<input id="tm-date" class="input" type="date" value="${esc(e?.entry_date || estToday())}"></div>
       <div>${lab('Hours (1.5 or 1:30)')}<input id="tm-hours" class="input" inputmode="decimal" value="${e ? esc(ttFmtHours(e.hours)) : ''}" placeholder="1.50"></div></div>
+    ${ttTimesRow('tm', e)}
     <div style="margin-bottom:12px">${lab('What was done')}<input id="tm-desc" class="input" value="${esc(e?.description || '')}" placeholder="e.g. Website design"></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;align-items:end">
       <div>${lab('Rate per hour ($)')}<input id="tm-rate" class="input" type="number" min="0" step="0.01" value="${esc(e ? e.hourly_rate : lastRate)}" placeholder="0.00"></div>
@@ -9907,14 +9929,17 @@ window.saveTimeEntry = async function (existingId) {
   const sel = document.getElementById('tm-sel')?.value;
   let who = { id: null, name: null };
   if (sel || billable) { who = await bizResolvePerson('tm', 'customer', clientId); if (who.error) { errEl.textContent = who.error; return; } }
-  const hours = ttParseHours(document.getElementById('tm-hours')?.value);
+  const stT = document.getElementById('tm-start')?.value || '', enT = document.getElementById('tm-end')?.value || '';
+  if (!!stT !== !!enT) { errEl.textContent = 'Fill in both the start and end time, or leave both empty.'; return; }
+  if (stT && enT && isNaN(ttCalcFromTimes(stT, enT))) { errEl.textContent = 'The end time must be after the start time (same day).'; return; }
+  const hours = stT && enT ? ttCalcFromTimes(stT, enT) : ttParseHours(document.getElementById('tm-hours')?.value);
   if (!(hours > 0) || hours > 24) { errEl.textContent = 'Please enter hours between 0.01 and 24 (for example 1.5 or 1:30).'; return; }
   const desc = document.getElementById('tm-desc')?.value.trim() || '';
   if (!desc) { errEl.textContent = 'Please say what was done.'; return; }
   const rate = parseFloat(document.getElementById('tm-rate')?.value);
   if (billable && !(rate >= 0)) { errEl.textContent = 'Please enter the rate per hour.'; return; }
   const date = document.getElementById('tm-date')?.value || estToday();
-  const payload = { client_id: clientId, entry_date: date, customer_id: who.id, customer_name: who.name, description: desc, hours, hourly_rate: rate >= 0 ? rate : 0, billable: !!billable };
+  const payload = { client_id: clientId, entry_date: date, customer_id: who.id, customer_name: who.name, description: desc, hours, hourly_rate: rate >= 0 ? rate : 0, billable: !!billable, start_time: stT || null, end_time: enT || null };
   const { error } = existingId ? await sb.from('client_time_entries').update(payload).eq('id', existingId) : await sb.from('client_time_entries').insert(payload);
   if (error) { errEl.textContent = 'Error: ' + error.message; return; }
   document.getElementById('tt-modal').hidden = true;
@@ -9926,7 +9951,7 @@ window.ttBill = async function (key) {
   const { data } = await sb.from('client_time_entries').select('*').eq('client_id', clientId).eq('billable', true).is('invoice_id', null).is('timer_started_at', null).order('entry_date').order('created_at');
   const rows = (data || []).filter(e => Number(e.hours) > 0 && (e.customer_id || ('n:' + (e.customer_name || ''))) === key);
   if (!rows.length) { showToast('Nothing left to bill for this customer.', 'red'); ttRefresh(); return; }
-  const lines = rows.map(e => { const q = ttRound2(e.hours), r = ttRound2(e.hourly_rate); return { description: ttFmtDate(e.entry_date) + ' — ' + (e.description || 'Time'), qty: q, rate: r, amount: ttRound2(q * r) }; });
+  const lines = rows.map(e => { const q = ttRound2(e.hours), r = ttRound2(e.hourly_rate); return { description: ttFmtDate(e.entry_date) + (ttRangeText(e) ? ' ' + ttRangeText(e) : '') + ' — ' + (e.description || 'Time'), qty: q, rate: r, amount: ttRound2(q * r) }; });
   const subtotal = ttRound2(lines.reduce((s, l) => s + l.amount, 0));
   const name = rows[0].customer_name || '';
   if (!confirm(`Create a draft invoice for ${name}: ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}, ${ttMoney(subtotal)} (before any sales tax)?`)) return;
@@ -10028,7 +10053,7 @@ async function renderFirmTime(container) {
     : `<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Date</th><th>Client</th><th>Who</th><th>What</th><th style="text-align:right">Hours</th><th style="text-align:right">Rate</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody>
     ${shown.map(e => { const id = esc(e.id), running = !!e.timer_started_at;
       const st = running ? '<span style="color:var(--green);font-weight:700;font-size:11px">⏱ Running</span>' : e.billing_id ? '<span style="color:var(--gold);font-weight:700;font-size:11px">🧾 Billed</span>' : e.billable ? '<span style="color:var(--navy);font-weight:700;font-size:11px">Unbilled</span>' : '<span style="color:var(--muted);font-size:11px">Not billable</span>';
-      return `<tr><td style="white-space:nowrap;font-size:12px">${esc(ttFmtDate(e.entry_date))}</td><td style="font-weight:500">${esc(ftClientName(e.client_id) || 'Internal')}</td><td style="font-size:12px;color:var(--muted)">${esc((e.staff_label || '').split('@')[0])}</td>
+      return `<tr><td style="white-space:nowrap;font-size:12px">${esc(ttFmtDate(e.entry_date))}${ttRangeText(e) ? `<div style="font-size:10.5px;color:var(--muted)">${esc(ttRangeText(e))}</div>` : ''}</td><td style="font-weight:500">${esc(ftClientName(e.client_id) || 'Internal')}</td><td style="font-size:12px;color:var(--muted)">${esc((e.staff_label || '').split('@')[0])}</td>
         <td style="overflow-wrap:anywhere;max-width:260px">${esc(e.description || '')}</td><td style="text-align:right;font-variant-numeric:tabular-nums">${running ? '—' : ttFmtHours(e.hours)}</td>
         <td style="text-align:right;font-variant-numeric:tabular-nums">${e.billable ? ttMoney(e.hourly_rate) : '—'}</td><td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:600">${e.billable && !running ? ttMoney(amt(e)) : '—'}</td><td>${st}</td>
         <td style="white-space:nowrap">${running ? '' : e.billing_id ? act('color:var(--navy)', `navigateTo('adminInvoices')`, 'Invoices', 'Open Invoices (Firm)') : act('', `openFirmTimeModal('${id}')`, '✏️', 'Edit') + act('color:var(--red)', `ftDelete('${id}')`, '🗑', 'Delete')}</td></tr>`; }).join('')}</tbody></table></div>`;
@@ -10103,6 +10128,7 @@ window.openFirmTimeModal = function (id) {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
       <div>${lab('Date')}<input id="fm-date" class="input" type="date" value="${esc(e?.entry_date || estToday())}"></div>
       <div>${lab('Hours (1.5 or 1:30)')}<input id="fm-hours" class="input" inputmode="decimal" value="${e ? esc(ttFmtHours(e.hours)) : ''}" placeholder="1.50"></div></div>
+    ${ttTimesRow('fm', e)}
     <div style="margin-bottom:12px">${lab('What was done')}<input id="fm-desc" class="input" value="${esc(e?.description || '')}" placeholder="e.g. Prepared response to IRS notice"></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;align-items:end">
       <div>${lab('Rate per hour ($)')}<input id="fm-rate" class="input" type="number" min="0" step="0.01" value="${esc(e ? e.hourly_rate : (window._ftLastRate ? window._ftLastRate(pre) : ''))}" placeholder="0.00"></div>
@@ -10117,13 +10143,16 @@ window.saveFirmTime = async function (existingId) {
   const cid = document.getElementById('fm-client')?.value || null;
   const billable = !!document.getElementById('fm-bill')?.checked;
   if (billable && !cid) { errEl.textContent = 'Choose the client, or untick Billable for internal work.'; return; }
-  const hours = ttParseHours(document.getElementById('fm-hours')?.value);
+  const stT = document.getElementById('fm-start')?.value || '', enT = document.getElementById('fm-end')?.value || '';
+  if (!!stT !== !!enT) { errEl.textContent = 'Fill in both the start and end time, or leave both empty.'; return; }
+  if (stT && enT && isNaN(ttCalcFromTimes(stT, enT))) { errEl.textContent = 'The end time must be after the start time (same day).'; return; }
+  const hours = stT && enT ? ttCalcFromTimes(stT, enT) : ttParseHours(document.getElementById('fm-hours')?.value);
   if (!(hours > 0) || hours > 24) { errEl.textContent = 'Please enter hours between 0.01 and 24 (for example 1.5 or 1:30).'; return; }
   const desc = document.getElementById('fm-desc')?.value.trim() || '';
   if (!desc) { errEl.textContent = 'Please say what was done.'; return; }
   const rate = parseFloat(document.getElementById('fm-rate')?.value);
   if (billable && !(rate > 0)) { errEl.textContent = 'Please enter the rate per hour (above zero for billable time).'; return; }
-  const payload = { client_id: cid, entry_date: document.getElementById('fm-date')?.value || estToday(), description: desc, hours, hourly_rate: billable ? rate : (rate >= 0 ? rate : 0), billable };
+  const payload = { client_id: cid, entry_date: document.getElementById('fm-date')?.value || estToday(), description: desc, hours, hourly_rate: billable ? rate : (rate >= 0 ? rate : 0), billable, start_time: stT || null, end_time: enT || null };
   if (!existingId) { payload.staff_user_id = STATE.user?.id; payload.staff_label = STATE.user?.email || null; }
   const { error } = existingId ? await sb.from('firm_time_entries').update(payload).eq('id', existingId) : await sb.from('firm_time_entries').insert(payload);
   if (error) { errEl.textContent = 'Error: ' + error.message; return; }
@@ -10135,7 +10164,7 @@ window.ftBill = async function (clientId) {
   const { data } = await sb.from('firm_time_entries').select('*').eq('client_id', clientId).eq('billable', true).is('billing_id', null).is('timer_started_at', null).order('entry_date').order('created_at');
   const rows = (data || []).filter(e => Number(e.hours) > 0);
   if (!rows.length) { showToast('Nothing left to bill for this client.', 'red'); ftRefresh(); return; }
-  const lines = rows.map(e => ({ description: ttFmtDate(e.entry_date) + ' — ' + (e.description || 'Professional services'), qty: ttRound2(e.hours), price: ttRound2(e.hourly_rate) }));
+  const lines = rows.map(e => ({ description: ttFmtDate(e.entry_date) + (ttRangeText(e) ? ' ' + ttRangeText(e) : '') + ' — ' + (e.description || 'Professional services'), qty: ttRound2(e.hours), price: ttRound2(e.hourly_rate) }));
   const total = ttRound2(lines.reduce((s, l) => s + ttRound2(l.qty * l.price), 0));
   if (total <= 0) { showToast('The total is $0.00, so there is nothing to charge. Check the rates.', 'red'); return; }
   if (!confirm(`Create an unpaid firm charge for ${ftClientName(clientId)}: ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}, ${ttMoney(total)}?`)) return;
