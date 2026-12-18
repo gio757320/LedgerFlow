@@ -201,6 +201,11 @@ body.client-portal .page-header .page-header-top { flex-wrap: wrap; gap: 10px; }
 body.client-portal .page-header .page-actions .btn-secondary { background: #2f5fd6; color: #fff; border-color: #2f5fd6; }
 @media (max-width: 600px) { body.client-portal .page-header { padding: 14px 16px 0 !important; } .page-header-top { flex-wrap: wrap; } }
 /* Client portal: hide the navy topbar — compact sticky header takes its place */
+#cp-menu-btn { display: none; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 10px; border: 1.5px solid #cdd5df; background: #fff; color: #1a2535; font-size: 14px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+@media (max-width: 768px) {
+  body.client-portal #cp-menu-btn { display: inline-flex; }
+  body.client-portal #sidenav { top: 0; z-index: 400; box-shadow: 4px 0 24px rgba(0,0,0,.18); }
+}
 body.client-portal #topbar { display: none !important; }
 /* Client portal compact sticky header */
 #client-portal-sticky-hdr.cp-personal #cp-svc-select { order: 1; }
@@ -786,6 +791,8 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
     <div id="main-col">
       <!-- Client portal compact sticky header (hidden for firm staff) -->
       <div id="client-portal-sticky-hdr" hidden>
+        <!-- Phone menu button (the navy top bar is hidden for clients, so the ☰ lives here) -->
+        <button id="cp-menu-btn" type="button" aria-label="Menu" onclick="event.stopPropagation();document.getElementById('sidenav').classList.toggle('open')">☰ <span>Menu</span></button>
         <!-- Wordmark (same as the sign-in page) -->
         <div style="display:flex;align-items:center;gap:10px;min-width:0">
           <svg width="32" height="32" viewBox="0 0 34 34" aria-hidden="true" style="flex-shrink:0"><rect x="2" y="20" width="7" height="12" rx="1.5" fill="#4caf50"/><rect x="13" y="12" width="7" height="20" rx="1.5" fill="#4caf50"/><rect x="24" y="3" width="7" height="29" rx="1.5" fill="#4caf50"/></svg>
@@ -1012,6 +1019,9 @@ let STATE = {
   document.getElementById('menu-btn').addEventListener('click', () => {
     document.getElementById('sidenav').classList.toggle('open');
   });
+
+  // Close the phone menu after a menu choice
+  document.getElementById('sidenav').addEventListener('click', e => { if (e.target.closest('.nav-item') && !e.target.closest('.nav-has-sub')) document.getElementById('sidenav').classList.remove('open'); });
 
   // Close sidebar on main click (mobile)
   document.getElementById('main-col').addEventListener('click', () => {
@@ -6267,6 +6277,7 @@ async function saveExpense(clientId, expenseId) {
     if (upErr) {
       errEl.textContent = 'Receipt upload failed: ' + upErr.message;
       btn.disabled = false; btn.textContent = expenseId ? '💾 Save Changes' : '🧾 Save Expense';
+      try { errEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
       return;
     }
     const { data: urlData } = sb.storage.from('receipts').getPublicUrl(path);
@@ -6297,6 +6308,7 @@ async function saveExpense(clientId, expenseId) {
   if (error) {
     errEl.textContent = 'Error: ' + error.message;
     btn.disabled = false; btn.textContent = expenseId ? '💾 Save Changes' : '🧾 Save Expense';
+    try { errEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
     return;
   }
 
