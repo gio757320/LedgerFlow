@@ -83,7 +83,6 @@ Deno.serve(async (req) => {
     const link = await stripeV2('core/account_links', 'POST', {
       account: acct,
       use_case: { type: 'account_onboarding', account_onboarding: {
-        configurations: ['merchant'],
         refresh_url: `${PORTAL}/?stripe=refresh`, return_url: `${PORTAL}/?stripe=return`,
       } },
     });
