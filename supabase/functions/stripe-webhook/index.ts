@@ -1,5 +1,7 @@
 // Receives Stripe's "payment completed" notices for connected accounts and marks the invoice paid.
-// Needs secrets STRIPE_WEBHOOK_SECRET (the "whsec_..." value of the Connect webhook) — typed by the owner in the Supabase dashboard only.
+// Needs secrets — typed by the owner in the Supabase dashboard only:
+//   STRIPE_WEBHOOK_SECRET           the "whsec_..." of the CONNECT webhook (clients' own Stripe accounts)
+//   STRIPE_WEBHOOK_SECRET_PLATFORM  the "whsec_..." of the webhook on the FIRM'S OWN account (the firm's invoices to its clients)
 // Safety: the signature must verify, the notice must come from the Stripe account connected to that invoice's client,
 // and the amount must equal the invoice total. Each Stripe event id is handled once.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -18,10 +20,13 @@ async function verify(raw: string, header: string, secret: string, nowSec = Math
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
-  const secret = Deno.env.get('STRIPE_WEBHOOK_SECRET');
-  if (!secret) return json({ error: 'not configured' }, 503);
+  const secrets = [Deno.env.get('STRIPE_WEBHOOK_SECRET'), Deno.env.get('STRIPE_WEBHOOK_SECRET_PLATFORM')].filter(Boolean) as string[];
+  if (!secrets.length) return json({ error: 'not configured' }, 503);
   const raw = await req.text();
-  if (!(await verify(raw, req.headers.get('Stripe-Signature') || '', secret))) return json({ error: 'bad signature' }, 400);
+  const sigHeader = req.headers.get('Stripe-Signature') || '';
+  let okSig = false;
+  for (const sec of secrets) if (await verify(raw, sigHeader, sec)) { okSig = true; break; }
+  if (!okSig) return json({ error: 'bad signature' }, 400);
 
   const ev = JSON.parse(raw);
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -39,6 +44,18 @@ Deno.serve(async (req) => {
     if (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') {
       const s = ev.data.object;
       if (s.payment_status !== 'paid') return json({ ok: true, ignored: 'not paid yet' });
+      // The firm's own invoice (paid into the firm's own Stripe account: no connected account on the event)
+      if (s.metadata?.billing_id) {
+        if (ev.account) return json({ ok: true, ignored: 'billing event from a connected account' });
+        const { data: bl } = await admin.from('client_billing').select('id, amount, status').eq('id', s.metadata.billing_id).maybeSingle();
+        if (!bl) return json({ ok: true, ignored: 'unknown billing' });
+        if (s.currency !== 'usd' || s.amount_total !== Math.round(Number(bl.amount) * 100)) return json({ ok: true, ignored: 'amount mismatch' });
+        if (bl.status === 'unpaid') {
+          const { error } = await admin.from('client_billing').update({ status: 'paid', paid_at: new Date().toISOString(), payment_method: 'Card (Stripe)', stripe_payment_intent: s.payment_intent || null }).eq('id', bl.id).eq('status', 'unpaid');
+          if (error) throw error;
+        }
+        return json({ ok: true, paid: bl.id });
+      }
       const invoiceId = s.metadata?.invoice_id || s.client_reference_id;
       if (!invoiceId || !ev.account) return json({ ok: true, ignored: 'no invoice' });
       const { data: inv } = await admin.from('client_invoices').select('id, client_id, total, status').eq('id', invoiceId).maybeSingle();

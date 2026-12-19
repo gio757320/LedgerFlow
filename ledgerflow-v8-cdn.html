@@ -845,7 +845,7 @@ let STATE = {
 // ════════════════════════════════════════════════════════════
 function payMoney(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function payEsc(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function payDate(d) { if (!d) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return payEsc(d); return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
+function payDate(d) { if (!d) return ''; if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:/.test(d)) { const t = new Date(d); if (!isNaN(t)) return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); } const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return payEsc(d); return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
 async function renderPublicInvoice(token) {
   const ls = document.getElementById('login-screen'); if (ls) ls.style.setProperty('display', 'none', 'important');
   const shell = document.getElementById('app-shell'); if (shell) shell.hidden = true;
@@ -915,7 +915,7 @@ async function renderPublicInvoice(token) {
     if (paid) banner = `<div class="pp-ok">✓ Paid${inv.paid_at ? ' on ' + payDate(inv.paid_at) : ''} — thank you!</div>`;
     else if (waiting) banner = `<div class="pp-info">Thank you! We are confirming your payment. This page will update in a few seconds…</div>`;
     else if (!j.can_pay) banner = `<div class="pp-info">Online payment is not available for this invoice. Please pay ${payEsc(b.name || 'the business')} directly${b.email || b.phone ? ' (' + [b.phone, b.email].filter(Boolean).map(payEsc).join(' · ') + ')' : ''}.</div>`;
-    const sub = Number(inv.subtotal) || 0, tax = Number(inv.tax) || 0;
+    const sub = Number(inv.subtotal) || 0, tax = Number(inv.tax) || 0, disc = Number(inv.discount) || 0;
     body.style.cssText = '';
     body.innerHTML = `
       <div class="pp-head"><div><div class="pp-biz">${payEsc(b.name || '')}</div><div class="pp-sub">${contact}</div></div>
@@ -927,7 +927,7 @@ async function renderPublicInvoice(token) {
       <div class="pp-tbl"><table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>
         ${items.map(i => `<tr><td>${payEsc(i.d)}</td><td class="r">${payEsc(i.q)}</td><td class="r">${i.rate === '' ? '' : payMoney(i.rate)}</td><td class="r">${payMoney(i.amt)}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="pp-tot">${tax > 0 ? `<div><span>Subtotal</span><span>${payMoney(sub)}</span></div><div><span>Sales tax</span><span>${payMoney(tax)}</span></div>` : ''}<div class="t"><span>Total</span><span>${payMoney(inv.total)}</span></div></div>
+      <div class="pp-tot">${(tax > 0 || disc > 0) ? `<div><span>Subtotal</span><span>${payMoney(sub)}</span></div>${disc > 0 ? `<div><span>Discount</span><span>−${payMoney(disc)}</span></div>` : ''}${tax > 0 ? `<div><span>${j.kind === 'firm' ? 'Tax' : 'Sales tax'}</span><span>${payMoney(tax)}</span></div>` : ''}` : ''}<div class="t"><span>Total</span><span>${payMoney(inv.total)}</span></div></div>
       ${inv.notes ? `<div class="pp-sub" style="padding:0 24px 16px;white-space:pre-wrap">${payEsc(inv.notes)}</div>` : ''}
       ${j.can_pay && !paid && !waiting ? `<div class="pp-act"><button class="pp-pay" id="pp-pay-btn">Pay ${payMoney(inv.total)} now</button>
         <div class="pp-err" id="pp-err"></div>
@@ -4171,6 +4171,7 @@ async function renderClientPortalDashboard(container) {
         <div style="text-align:right;flex-shrink:0">
           <div style="font-weight:700;font-size:15px;color:#1a2535;font-variant-numeric:tabular-nums">$${parseFloat(b.amount).toFixed(2)}</div>
           <div style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${st.bg};color:${st.color}">${st.label}</div>
+          ${b.status === 'unpaid' && b.public_token && parseFloat(b.amount) >= 0.5 ? `<div style="margin-top:6px"><a href="/?pay=${esc(b.public_token)}" target="_blank" rel="noopener" style="display:inline-block;padding:5px 12px;border-radius:8px;background:#14284b;color:#fff;font-size:12px;font-weight:600;text-decoration:none">Pay online</a></div>` : ''}
         </div>
       </div>`;
     }).join('');
@@ -5271,6 +5272,7 @@ function openClientDetail(c) {
           <div style="font-size:11px;color:var(--muted)">$${parseFloat(b.amount).toFixed(2)}${due} · <span style="font-weight:600;color:${statusColor}">${b.status.toUpperCase()}</span></div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
+          ${b.status === 'unpaid' && b.public_token ? `<button onclick="copyPayLink('${esc(b.public_token)}')" title="Copy the link your client uses to view and pay this invoice online" style="border:1px solid var(--border);background:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer">🔗</button>` : ''}
           ${b.status === 'unpaid' ? `<button onclick="markBillPaid('${esc(b.id)}')" style="border:1px solid var(--green);background:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:var(--green)">Mark Paid</button>` : ''}
           <button onclick="voidBill('${esc(b.id)}')" style="border:1px solid var(--border);background:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:var(--muted)">Void</button>
           <button onclick="deleteBill('${esc(b.id)}')" style="border:1px solid var(--red);background:none;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;color:var(--red)">🗑</button>
@@ -14151,6 +14153,7 @@ async function renderAdminInvoices(container) {
                   <td style="text-align:right;width:1%;white-space:nowrap">
                     <div style="display:flex;gap:6px;justify-content:flex-end;align-items:center">
                       ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpaid" style="font-size:11px;padding:3px 8px;background:rgba(34,197,94,.1);color:var(--green);border-color:var(--green)">✓ Paid</button>` : ''}
+                      ${b.status === 'unpaid' && b.public_token ? `<button class="btn btn-secondary" data-bill-token="${esc(b.public_token)}" data-action="billlink" title="Copy the link your client uses to view and pay this invoice online" style="font-size:11px;padding:3px 8px">🔗 Pay link</button>` : ''}
                       ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billemail" title="${b.last_emailed_at ? 'Last emailed ' + esc(new Date(b.last_emailed_at).toLocaleDateString('en-US')) : 'Email this invoice to the client'}" style="font-size:11px;padding:3px 8px">✉ ${b.last_emailed_at ? 'Re-send' : 'Email'}</button>` : ''}
                       <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpreview" style="font-size:11px;padding:3px 8px">👁 Preview</button>
                       <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billedit" style="font-size:11px;padding:3px 8px">✏️ Edit</button>
@@ -14328,7 +14331,8 @@ async function renderAdminInvoices(container) {
                 <td>${statusBadge(b.status, { unpaid: 'badge-red', paid: 'badge-green', void: 'badge-grey' })}</td>
                 <td style="text-align:right;padding-right:8px;white-space:nowrap;width:1%">
                   <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap">
-                    ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billemail" title="${b.last_emailed_at ? 'Last emailed ' + esc(new Date(b.last_emailed_at).toLocaleDateString('en-US')) : 'Email this invoice to the client'}" style="font-size:11px;padding:3px 8px">✉ ${b.last_emailed_at ? 'Re-send' : 'Email'}</button>` : ''}
+                    ${b.status === 'unpaid' && b.public_token ? `<button class="btn btn-secondary" data-bill-token="${esc(b.public_token)}" data-action="billlink" title="Copy the link your client uses to view and pay this invoice online" style="font-size:11px;padding:3px 8px">🔗 Pay link</button>` : ''}
+                      ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billemail" title="${b.last_emailed_at ? 'Last emailed ' + esc(new Date(b.last_emailed_at).toLocaleDateString('en-US')) : 'Email this invoice to the client'}" style="font-size:11px;padding:3px 8px">✉ ${b.last_emailed_at ? 'Re-send' : 'Email'}</button>` : ''}
                     <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpreview" style="font-size:11px;padding:3px 8px">👁 Preview</button>
                     <button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billedit" style="font-size:11px;padding:3px 8px">✏️ Edit</button>
                     ${b.status === 'unpaid' ? `<button class="btn btn-secondary" data-bill-id="${esc(b.id)}" data-action="billpaid" style="font-size:11px;padding:3px 8px;background:rgba(34,197,94,.1);color:var(--green);border-color:var(--green)">✓ Paid</button>` : ''}
@@ -15005,6 +15009,11 @@ async function fcLineEditor(root, initial, initialAdj) {
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-action="billemail"]');
   if (b && b.dataset.billId) emailFirmInvoiceFlow(b.dataset.billId);
+});
+// Copy the online-payment link of a firm invoice (the client opens it, sees the invoice and pays by card)
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-action="billlink"]');
+  if (b && b.dataset.billToken) copyPayLink(b.dataset.billToken);
 });
 window.emailFirmInvoiceFlow = async function (billId) {
   closeModal('em-inv');
