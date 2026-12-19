@@ -1,4 +1,5 @@
-// Lets a client connect THEIR OWN Stripe account (Stripe Connect "Standard") so customers can pay invoices online.
+// Lets a client connect THEIR OWN Stripe account (Stripe Connect, Accounts v2: full Dashboard, Stripe collects fees and covers losses
+// = the old "Standard" model) so customers can pay invoices online.
 // Needs secret STRIPE_SECRET_KEY (the firm's platform key; typed by the owner in the Supabase dashboard only).
 // Body: { action: 'link' | 'status', client_id }.  'link' returns a Stripe-hosted setup page URL; 'status' refreshes and returns the connection state.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -7,27 +8,26 @@ const PORTAL = Deno.env.get('PORTAL_URL') || 'https://portal.manriqueassociates.
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
-// Stripe wants form-encoded bodies with bracket keys for nested values.
-function form(o: Record<string, unknown>, prefix = ''): string[] {
-  const out: string[] = [];
-  for (const [k, v] of Object.entries(o)) {
-    if (v === undefined || v === null || v === '') continue;
-    const key = prefix ? `${prefix}[${k}]` : k;
-    if (typeof v === 'object') out.push(...form(v as Record<string, unknown>, key));
-    else out.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(v))}`);
-  }
-  return out;
-}
-async function stripe(path: string, method: string, body?: Record<string, unknown>) {
+// Accounts v2 API: JSON bodies, versioned header.
+const V2 = '2026-12-16.preview';
+async function stripeV2(path: string, method: string, body?: Record<string, unknown>) {
   const key = Deno.env.get('STRIPE_SECRET_KEY');
   if (!key) throw new Error('STRIPE_SECRET_KEY is not set');
-  const r = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body ? form(body).join('&') : undefined,
+  const r = await fetch(`https://api.stripe.com/v2/${path}`, {
+    method, headers: { Authorization: `Bearer ${key}`, 'Stripe-Version': V2, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
   });
   const j = await r.json();
   if (!r.ok) throw new Error(j?.error?.message || `Stripe error ${r.status}`);
   return j;
+}
+// Reads what we need from a v2 account: can it take card payments, and is anything still required from the owner?
+function readState(a: any) {
+  const card = a?.configuration?.merchant?.capabilities?.card_payments?.status;
+  const entries = Array.isArray(a?.requirements?.entries) ? a.requirements.entries : [];
+  const due = entries.filter((e: any) => ['currently_due', 'past_due'].includes(e?.minimum_deadline?.status));
+  const charges_enabled = card === 'active';
+  return { charges_enabled, payouts_enabled: charges_enabled, details_submitted: charges_enabled || due.length === 0 };
 }
 
 Deno.serve(async (req) => {
@@ -57,8 +57,8 @@ Deno.serve(async (req) => {
 
     if (action === 'status') {
       if (!row) return json({ connected: false });
-      const a = await stripe(`accounts/${row.stripe_account_id}`, 'GET');
-      const upd = { charges_enabled: !!a.charges_enabled, payouts_enabled: !!a.payouts_enabled, details_submitted: !!a.details_submitted, updated_at: new Date().toISOString() };
+      const a = await stripeV2(`core/accounts/${row.stripe_account_id}?include=configuration.merchant&include=requirements`, 'GET');
+      const upd = { ...readState(a), updated_at: new Date().toISOString() };
       await admin.from('client_stripe_accounts').update(upd).eq('client_id', client_id);
       return json({ connected: true, ...upd });
     }
@@ -66,18 +66,26 @@ Deno.serve(async (req) => {
     // action === 'link'
     let acct = row?.stripe_account_id as string | undefined;
     if (!acct) {
-      const a = await stripe('accounts', 'POST', {
-        type: 'standard', email: client.email || undefined,
-        business_profile: { name: client.full_name },
+      const a = await stripeV2('core/accounts', 'POST', {
+        contact_email: client.email || undefined,
+        display_name: client.full_name,
+        dashboard: 'full',
+        identity: { country: 'us' },
+        configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
+        defaults: { currency: 'usd', responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' }, locales: ['en-US'] },
         metadata: { ledgerflow_client_id: client_id },
+        include: ['configuration.merchant', 'requirements'],
       });
       acct = a.id as string;
       const { error } = await admin.from('client_stripe_accounts').insert({ client_id, stripe_account_id: acct });
       if (error) return json({ error: 'Could not save the connection: ' + error.message }, 500);
     }
-    const link = await stripe('account_links', 'POST', {
-      account: acct, type: 'account_onboarding',
-      refresh_url: `${PORTAL}/?stripe=refresh`, return_url: `${PORTAL}/?stripe=return`,
+    const link = await stripeV2('core/account_links', 'POST', {
+      account: acct,
+      use_case: { type: 'account_onboarding', account_onboarding: {
+        configurations: ['merchant'],
+        refresh_url: `${PORTAL}/?stripe=refresh`, return_url: `${PORTAL}/?stripe=return`,
+      } },
     });
     return json({ url: link.url });
   } catch (e) {
