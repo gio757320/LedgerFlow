@@ -962,6 +962,12 @@ async function renderPublicInvoice(token) {
     }
   } = await sb.auth.getSession();
   if (session) await onSignedIn(session.user);
+  // Back from Stripe's setup page: land on Invoices, where the connection status is refreshed
+  try {
+    if (session && new URLSearchParams(location.search).get('stripe') && STATE.clientRow && !STATE.isStaff) {
+      history.replaceState(null, '', location.pathname); navigateTo('invoices');
+    }
+  } catch (_) {}
   sb.auth.onAuthStateChange((ev, session) => {
     if (ev === 'PASSWORD_RECOVERY') {
       // Show a "set new password" form instead of the app
@@ -9260,6 +9266,44 @@ async function bizResolvePerson(prefix, kind, clientId, email) {
 // ════════════════════════════════════════════════════════════
 //  CLIENT INVOICES SCREEN
 // ════════════════════════════════════════════════════════════
+// ── Online invoice payments (Stripe Connect: each client connects their OWN Stripe account) ──
+async function stripeCall(action, clientId) {
+  const { data, error } = await sb.functions.invoke('stripe-connect', { body: { action, client_id: clientId } });
+  if (error) {
+    let msg = error.message || 'Something went wrong.';
+    try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (_) {}
+    throw new Error(msg);
+  }
+  return data;
+}
+function stripeBannerHtml(sacct, clientId) {
+  const box = (bg, bd, inner) => `<div style="background:${bg};border:1px solid ${bd};border-radius:12px;padding:14px 18px;margin-bottom:20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">${inner}</div>`;
+  if (sacct && sacct.charges_enabled) {
+    return box('#e8f5e9', '#b7dfba', `<div style="font-size:22px">💳</div><div style="flex:1;min-width:220px"><div style="font-weight:700;color:#1b5e20">Online payments are on</div><div style="font-size:13px;color:var(--muted);margin-top:2px">On a <b>sent</b> invoice, tap 🔗 to copy the link. Your customer opens it, sees the invoice and pays by card. The money goes straight to your Stripe account.</div></div>`);
+  }
+  if (sacct) {
+    return box('#fff8e1', '#f0d98c', `<div style="font-size:22px">💳</div><div style="flex:1;min-width:220px"><div style="font-weight:700">Finish setting up your Stripe account</div><div style="font-size:13px;color:var(--muted);margin-top:2px">Stripe still needs a few details before your customers can pay online.</div></div><button class="btn btn-primary" onclick="stripeConnectClick('${esc(clientId)}', this)">Continue setup</button>`);
+  }
+  return box('var(--surface)', 'var(--border)', `<div style="font-size:22px">💳</div><div style="flex:1;min-width:220px"><div style="font-weight:700">Let your customers pay invoices online</div><div style="font-size:13px;color:var(--muted);margin-top:2px">Connect your own Stripe account in a few minutes. Customers get a link, view the invoice and pay by card, and the money goes straight to you. Stripe charges its fee (currently about 2.9% + 30¢ per card payment) to your account.</div></div><button class="btn btn-primary" onclick="stripeConnectClick('${esc(clientId)}', this)">Connect with Stripe</button>`);
+}
+window.stripeConnectClick = async function (clientId, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening Stripe…'; }
+  try {
+    const r = await stripeCall('link', clientId);
+    if (!r || !r.url) throw new Error('No link came back.');
+    location.href = r.url;
+  } catch (e) {
+    const m = /STRIPE_SECRET_KEY|not set/i.test(e.message) ? 'Online payments are not turned on yet. Please contact Manrique & Associates.' : 'Could not open Stripe: ' + e.message;
+    showToast(m, 'red');
+    if (btn) { btn.disabled = false; btn.textContent = 'Connect with Stripe'; }
+  }
+};
+window.copyPayLink = async function (token) {
+  const url = location.origin + '/?pay=' + token;
+  try { await navigator.clipboard.writeText(url); showToast('Pay link copied. Paste it in an email or text to your customer.', 'green'); }
+  catch (_) { window.prompt('Copy this link and send it to your customer:', url); }
+};
+
 async function renderClientInvoices(container) {
   const clientId   = STATE.isStaff ? STATE.selectedClientId : STATE.clientRow?.id;
   bizLoadPeople(clientId); bizLoadItems(clientId); bizLoadTaxLocs(clientId);
@@ -9286,6 +9330,15 @@ async function renderClientInvoices(container) {
       `<div class="alert alert-red" style="margin:28px">${esc(error.message)}</div>`);
     return;
   }
+
+  // ── Online payments (Stripe) status ──
+  let sacct = null;
+  try { sacct = (await sb.from('client_stripe_accounts').select('*').eq('client_id', clientId).maybeSingle()).data || null; } catch (_) {}
+  if (sacct && !sacct.charges_enabled) {          // setup not finished: ask Stripe for the latest (quietly)
+    const st = await stripeCall('status', clientId).catch(() => null);
+    if (st && st.connected) sacct = { ...sacct, charges_enabled: st.charges_enabled, details_submitted: st.details_submitted };
+  }
+  const payBanner = stripeBannerHtml(sacct, clientId);
 
   // ── Summary tiles ──
   const total      = (invs||[]).reduce((s,i) => s + parseFloat(i.total||0), 0);
@@ -9322,6 +9375,7 @@ async function renderClientInvoices(container) {
             <td style="white-space:nowrap">
               <button onclick="openClientEditInvoiceModal('${esc(inv.id)}')" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px" title="Edit">✏️</button>
               <button onclick="downloadInvoicePdf('${esc(inv.id)}')" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px;color:var(--gold)" title="Download PDF">📄</button>
+              ${inv.status === 'sent' && inv.public_token ? `<button onclick="copyPayLink('${esc(inv.public_token)}')" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px" title="Copy the link your customer uses to view and pay this invoice">🔗</button>` : ''}
               ${inv.status !== 'paid' ? `<button onclick="markClientInvoicePaid('${esc(inv.id)}')" style="background:none;border:none;cursor:pointer;font-size:12px;padding:2px 6px;color:var(--green)" title="Mark paid">✅</button>` : ''}
               <button onclick="deleteClientInvoiceFromScreen('${esc(inv.id)}')" style="background:none;border:none;cursor:pointer;font-size:13px;padding:2px 6px;color:var(--red)" title="Delete">🗑</button>
             </td>
@@ -9331,6 +9385,7 @@ async function renderClientInvoices(container) {
       </table>`;
 
   container.innerHTML = pageShell(STATE.isStaff ? 'Sales (Invoices)' : 'My Invoices', clientName, addBtn, `
+    ${payBanner}
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:24px">
       <div class="card"><div class="card-body" style="padding:16px">
         <div style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.06em">TOTAL INVOICED</div>
