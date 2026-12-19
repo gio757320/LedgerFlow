@@ -841,9 +841,121 @@ let STATE = {
 };
 
 // ════════════════════════════════════════════════════════════
+//  PUBLIC INVOICE PAGE (a client's customer opens https://portal…/?pay=<private token>; no login)
+// ════════════════════════════════════════════════════════════
+function payMoney(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function payEsc(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function payDate(d) { if (!d) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return payEsc(d); return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
+async function renderPublicInvoice(token) {
+  const ls = document.getElementById('login-screen'); if (ls) ls.style.setProperty('display', 'none', 'important');
+  const shell = document.getElementById('app-shell'); if (shell) shell.hidden = true;
+  try { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex,nofollow'; document.head.appendChild(m); } catch (_) {}
+  const css = `#pay-page{position:fixed;inset:0;overflow:auto;background:#eef0f3;font-family:Inter,system-ui,-apple-system,Segoe UI,Arial,sans-serif;color:#1f2a37;-webkit-text-size-adjust:100%}
+#pay-page *{box-sizing:border-box}
+#pay-page .pp-wrap{max-width:680px;margin:0 auto;padding:24px 16px 48px}
+#pay-page .pp-card{background:#fff;border:1px solid #e6e9ee;border-radius:12px;overflow:hidden}
+#pay-page .pp-bar{height:8px;background:#14284b}
+#pay-page .pp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:22px 24px 8px;flex-wrap:wrap}
+#pay-page .pp-biz{font-size:20px;font-weight:700;color:#14284b;min-width:0;overflow-wrap:anywhere}
+#pay-page .pp-sub{font-size:13px;color:#6b7280;margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
+#pay-page .pp-title{text-align:right}
+#pay-page .pp-title b{display:block;font-size:24px;color:#3f7a8c;line-height:1}
+#pay-page .pp-title span{font-size:13px;color:#6b7280}
+#pay-page .pp-due{margin:14px 24px;border:1px solid #e6e9ee;border-radius:10px;padding:16px 18px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+#pay-page .pp-lbl{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6b7280}
+#pay-page .pp-amt{font-size:32px;font-weight:700;color:#d6246e;margin-top:4px}
+#pay-page .pp-dd{font-size:16px;font-weight:700;margin-top:6px}
+#pay-page .pp-tbl{padding:0 24px 8px;overflow-x:auto}
+#pay-page table{width:100%;border-collapse:collapse;min-width:420px}
+#pay-page th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#3f7a8c;text-align:left;padding:9px 8px;border-bottom:2px solid #14284b}
+#pay-page th.r,#pay-page td.r{text-align:right}
+#pay-page td{padding:10px 8px;font-size:14px;border-bottom:1px solid #eef0f3;vertical-align:top;overflow-wrap:anywhere}
+#pay-page .pp-tot{padding:8px 24px 18px;margin-left:auto;max-width:320px}
+#pay-page .pp-tot div{display:flex;justify-content:space-between;font-size:14px;padding:3px 0;color:#6b7280}
+#pay-page .pp-tot div.t{border-top:1px solid #e6e9ee;margin-top:6px;padding-top:9px;font-size:16px;font-weight:700;color:#1f2a37}
+#pay-page .pp-tot div.t span:last-child{color:#d6246e}
+#pay-page .pp-act{padding:4px 24px 24px}
+#pay-page button.pp-pay{width:100%;font-size:17px;font-weight:700;color:#fff;background:#14284b;border:0;border-radius:10px;padding:15px;cursor:pointer}
+#pay-page button.pp-pay:disabled{opacity:.6;cursor:default}
+#pay-page .pp-note{font-size:12.5px;color:#6b7280;margin-top:10px;line-height:1.5;text-align:center}
+#pay-page .pp-ok{margin:14px 24px 0;background:#e8f5e9;border:1px solid #b7dfba;color:#1b5e20;border-radius:10px;padding:12px 16px;font-weight:600;font-size:15px}
+#pay-page .pp-info{margin:14px 24px 0;background:#f5f7fa;border:1px solid #e6e9ee;border-radius:10px;padding:12px 16px;font-size:14px;line-height:1.5}
+#pay-page .pp-err{color:#b3261e;font-size:13.5px;margin-top:10px;text-align:center}
+#pay-page .pp-foot{text-align:center;font-size:12px;color:#8a93a0;margin-top:16px}`;
+  const root = document.createElement('div'); root.id = 'pay-page';
+  root.innerHTML = `<style>${css}</style><div class="pp-wrap"><div class="pp-card"><div class="pp-bar"></div><div id="pp-body" style="padding:48px 24px;text-align:center;color:#6b7280">Loading your invoice…</div></div><div class="pp-foot">Secure invoice page</div></div>`;
+  document.body.appendChild(root);
+  const body = root.querySelector('#pp-body');
+  const paidReturn = new URLSearchParams(location.search).get('paid') === '1';
+  let tries = 0;
+
+  async function load() {
+    let r, j;
+    try { r = await fetch(`${SUPA_URL}/functions/v1/public-invoice?token=${token}`, { headers: { apikey: SUPA_ANON } }); j = await r.json(); } catch (_) { r = { status: 0 }; }
+    if (!r || r.status !== 200 || !j || !j.invoice) {
+      body.style.cssText = 'padding:48px 24px;text-align:center;color:#1f2a37';
+      body.innerHTML = `<div style="font-size:20px;font-weight:700;margin-bottom:8px">Invoice not found</div><div style="color:#6b7280;font-size:14px;line-height:1.5">This link is not valid or the invoice is no longer available. Please contact the business that sent it to you.</div>`;
+      return;
+    }
+    const inv = j.invoice, b = j.business || {};
+    // customer just came back from paying: the confirmation can take a few seconds to arrive
+    if (paidReturn && inv.status !== 'paid' && tries < 8) { tries++; render(j, true); setTimeout(load, 3000); return; }
+    render(j, false);
+  }
+  function render(j, waiting) {
+    const inv = j.invoice, b = j.business || {};
+    const items = (Array.isArray(inv.items) ? inv.items : []).map(it => {
+      const q = it.qty ?? it.quantity ?? 1, rate = it.rate ?? it.unit_price ?? it.price ?? '';
+      const amt = it.amount ?? ((parseFloat(q) || 0) * (parseFloat(rate) || 0));
+      return { d: it.description || it.name || '', q, rate, amt };
+    });
+    const contact = [b.address, b.phone, b.email].filter(Boolean).map(payEsc).join(' · ');
+    const paid = inv.status === 'paid';
+    let banner = '';
+    if (paid) banner = `<div class="pp-ok">✓ Paid${inv.paid_at ? ' on ' + payDate(inv.paid_at) : ''} — thank you!</div>`;
+    else if (waiting) banner = `<div class="pp-info">Thank you! We are confirming your payment. This page will update in a few seconds…</div>`;
+    else if (!j.can_pay) banner = `<div class="pp-info">Online payment is not available for this invoice. Please pay ${payEsc(b.name || 'the business')} directly${b.email || b.phone ? ' (' + [b.phone, b.email].filter(Boolean).map(payEsc).join(' · ') + ')' : ''}.</div>`;
+    const sub = Number(inv.subtotal) || 0, tax = Number(inv.tax) || 0;
+    body.style.cssText = '';
+    body.innerHTML = `
+      <div class="pp-head"><div><div class="pp-biz">${payEsc(b.name || '')}</div><div class="pp-sub">${contact}</div></div>
+        <div class="pp-title"><b>Invoice</b><span>${payEsc(inv.number || '')}</span></div></div>
+      <div class="pp-sub" style="padding:0 24px">${inv.customer ? 'Billed to <b style="color:#1f2a37">' + payEsc(inv.customer) + '</b>' : ''}${inv.issued ? ' · Issued ' + payDate(inv.issued) : ''}</div>
+      ${banner}
+      <div class="pp-due"><div><div class="pp-lbl">${paid ? 'Amount paid' : 'Amount due'}</div><div class="pp-amt">${payMoney(inv.total)}</div></div>
+        <div><div class="pp-lbl">Due date</div><div class="pp-dd">${inv.due ? payDate(inv.due) : 'Upon receipt'}</div></div></div>
+      <div class="pp-tbl"><table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>
+        ${items.map(i => `<tr><td>${payEsc(i.d)}</td><td class="r">${payEsc(i.q)}</td><td class="r">${i.rate === '' ? '' : payMoney(i.rate)}</td><td class="r">${payMoney(i.amt)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="pp-tot">${tax > 0 ? `<div><span>Subtotal</span><span>${payMoney(sub)}</span></div><div><span>Sales tax</span><span>${payMoney(tax)}</span></div>` : ''}<div class="t"><span>Total</span><span>${payMoney(inv.total)}</span></div></div>
+      ${inv.notes ? `<div class="pp-sub" style="padding:0 24px 16px;white-space:pre-wrap">${payEsc(inv.notes)}</div>` : ''}
+      ${j.can_pay && !paid && !waiting ? `<div class="pp-act"><button class="pp-pay" id="pp-pay-btn">Pay ${payMoney(inv.total)} now</button>
+        <div class="pp-err" id="pp-err"></div>
+        <div class="pp-note">🔒 You will pay on Stripe's secure page. Your card details are never shared with ${payEsc(b.name || 'the business')}.</div></div>` : ''}
+      <div style="height:6px"></div>`;
+    const btn = body.querySelector('#pp-pay-btn');
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = 'Opening secure payment…';
+      const err = body.querySelector('#pp-err'); err.textContent = '';
+      try {
+        const r = await fetch(`${SUPA_URL}/functions/v1/public-invoice`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPA_ANON }, body: JSON.stringify({ token, action: 'pay' }) });
+        const x = await r.json();
+        if (r.ok && x.url) { location.href = x.url; return; }
+        err.textContent = x.error || 'Could not start the payment. Please try again.';
+      } catch (_) { err.textContent = 'Could not reach the payment service. Please try again.'; }
+      btn.disabled = false; btn.textContent = 'Pay ' + payMoney(inv.total) + ' now';
+    };
+  }
+  load();
+}
+
+// ════════════════════════════════════════════════════════════
 //  INIT
 // ════════════════════════════════════════════════════════════
 (async () => {
+  // A customer's private invoice link: show only that page, no sign-in
+  const _payTok = new URLSearchParams(location.search).get('pay');
+  if (_payTok && /^[a-f0-9]{64}$/.test(_payTok)) { renderPublicInvoice(_payTok); return; }
   const {
     data: {
       session
