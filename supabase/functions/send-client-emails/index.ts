@@ -39,6 +39,10 @@ function renderInvoice(row: any, portal: string, hasPdf = false) {
   const totals = (showSub ? tr('Subtotal', money(pl.subtotal)) : '') + (Number(pl.discount) > 0 ? tr(pl.discount_label || 'Discount', '−' + money(pl.discount)) : '') + (Number(pl.tax) > 0 ? tr(pl.tax_label || 'Sales tax', money(pl.tax)) : '');
   const pay: any[] = pl.pay || [];
   const payHtml = pay.length ? `<tr><td style="padding:0 32px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f7fa;border-radius:8px;border:1px solid ${LINE}"><tr><td style="padding:16px 18px"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${TEAL};margin-bottom:8px">How to pay</div>${pay.map((p) => `<div style="font-size:14.5px;color:${INK};padding:3px 0"><b>${esc(p.m)}</b>${p.h ? ` &nbsp;·&nbsp; ${esc(p.h)}` : ''}</div>`).join('')}</td></tr></table></td></tr>` : '';
+  // online payment link (token validated; the address comes from the portal address, never from the payload)
+  let payUrl = '';
+  if (/^[0-9a-f]{64}$/.test(String(pl.pay_token || ''))) { try { payUrl = new URL(portal).origin + '/?pay=' + pl.pay_token; } catch (_) { payUrl = ''; } }
+  const payBtn = payUrl ? `<tr><td align="center" style="padding:2px 32px 12px"><a href="${esc(payUrl)}" style="background:${PINK};color:#ffffff;text-decoration:none;padding:14px 30px;border-radius:6px;font-size:16px;font-weight:700;display:inline-block">Pay ${money(pl.total)} online by card</a><div style="font-size:12px;color:${MUTE};margin-top:8px">Secure payment on Stripe. No login needed.</div></td></tr>` : '';
   const contact = [pl.address, pl.phone, pl.email, pl.website].filter(Boolean).map(esc).join(' &nbsp;·&nbsp; ');
   const html = `<!doctype html><html><body style="margin:0;background:#eef0f3;padding:24px 12px;font-family:Arial,Helvetica,sans-serif">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid ${LINE}">
@@ -50,12 +54,13 @@ function renderInvoice(row: any, portal: string, hasPdf = false) {
 <td style="padding:16px 18px" valign="top" align="right"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${MUTE}">Due date</div><div style="font-size:16px;font-weight:700;color:${INK};margin-top:6px">${esc(pl.due || 'Upon receipt')}</div>${pl.issued ? `<div style="font-size:12px;color:${MUTE};margin-top:4px">Issued ${esc(pl.issued)}</div>` : ''}</td></tr></table></td></tr>
 <tr><td style="padding:0 32px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr style="border-bottom:2px solid ${NAVY}"><th align="left" style="padding:9px 12px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:${TEAL}">Description</th><th style="padding:9px 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:${TEAL}">Qty</th><th align="right" style="padding:9px 12px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:${TEAL}">Amount</th></tr>${rowsHtml}</table></td></tr>
 <tr><td style="padding:6px 32px 18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${totals}<tr><td align="right" style="padding:10px 12px 0 0;border-top:1px solid ${LINE};font-size:15px;font-weight:700;color:${INK}">Total due</td><td align="right" style="padding:10px 12px 0 0;border-top:1px solid ${LINE};font-size:15px;font-weight:700;color:${PINK};white-space:nowrap;width:110px">${money(pl.total)}</td></tr></table></td></tr>
+${payBtn}
 ${row.button_text ? `<tr><td align="center" style="padding:2px 32px 20px"><a href="${esc(portal)}" style="background:${NAVY};color:#ffffff;text-decoration:none;padding:12px 26px;border-radius:6px;font-size:15px;font-weight:700;display:inline-block">${esc(row.button_text)}</a></td></tr>` : ''}
 ${payHtml}
 ${pl.note ? `<tr><td style="padding:12px 32px 4px"><p style="margin:0;font-size:13.5px;line-height:1.55;color:${MUTE}">${esc(pl.note)}</p></td></tr>` : ''}
 <tr><td style="padding:22px 32px 26px"><div style="border-top:1px solid ${LINE};padding-top:16px;font-size:12.5px;line-height:1.6;color:${MUTE}"><b style="color:${INK}">${esc(pl.firm || '')}</b>${contact ? `<br>${contact}` : ''}<br>Questions about this invoice? Just reply to this email.</div></td></tr>
 </table></body></html>`;
-  const text = [`Hi${first ? ' ' + first : ''},`, '', ...(row.lines || []), '', row.button_text ? `${row.button_text}: ${portal}` : '', '', `— ${pl.firm || ''}`].join('\n');
+  const text = [`Hi${first ? ' ' + first : ''},`, '', ...(row.lines || []), '', payUrl ? `Pay online by card: ${payUrl}` : '', '', row.button_text ? `${row.button_text}: ${portal}` : '', '', `— ${pl.firm || ''}`].join('\n');
   return { text, html, attachments: logo.att ? [logo.att] : undefined };
 }
 
