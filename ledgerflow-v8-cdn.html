@@ -1313,7 +1313,34 @@ function hideMfaScreen() {
   if (el) el.remove();
 }
 
+// Turn Supabase's qr_code value into a safe <img> src. Supabase sends
+// "data:image/svg+xml;utf-8,<svg ...>" (raw, unescaped), which broke the old
+// code and left a broken-image icon plus a cropped QR.
+function mfaQrImgSrc(qrCode) {
+  const m = /^data:image\/svg\+xml[^,]*,/i.exec(String(qrCode || ''));
+  if (!m) return String(qrCode || '');
+  const body = String(qrCode).slice(m[0].length);
+  let svg = body;
+  try { svg = /;base64/i.test(m[0]) ? atob(body) : (body.trim().startsWith('<') ? body : decodeURIComponent(body)); } catch (e) { svg = body; }
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+let _mfaEnrollBusy = false;
 async function showMfaEnrollScreen() {
+  // Sign-in events fire again whenever the tab regains focus (for example when
+  // the person switches to their authenticator app and back). Re-enrolling then
+  // creates a NEW secret and the code in the app no longer matches. Keep the
+  // screen (and secret) that is already showing.
+  if (_mfaEnrollBusy || document.getElementById('mfa-enroll-code')) return;
+  _mfaEnrollBusy = true;
+  try {
+    await _showMfaEnrollScreen();
+  } finally {
+    _mfaEnrollBusy = false;
+  }
+}
+
+async function _showMfaEnrollScreen() {
   document.getElementById('login-screen').hidden = true;
   document.getElementById('app-shell').hidden = true;
 
@@ -1321,23 +1348,11 @@ async function showMfaEnrollScreen() {
   const { data: enrollData, error: enrollErr } = await sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'LedgerFlow', friendlyName: 'Authenticator' });
   if (enrollErr) { alert('MFA setup error: ' + enrollErr.message); return; }
 
-  const qrCode  = enrollData.totp.qr_code;   // SVG data URI
+  const qrCode  = enrollData.totp.qr_code;
   const secret  = enrollData.totp.secret;
   const factorId = enrollData.id;
 
-  // Extract raw SVG from the data URI (data:image/svg+xml;base64,... or data:image/svg+xml,...)
-  let svgHtml = '';
-  try {
-    if (qrCode.startsWith('data:image/svg+xml;base64,')) {
-      svgHtml = atob(qrCode.slice('data:image/svg+xml;base64,'.length));
-    } else if (qrCode.startsWith('data:image/svg+xml,')) {
-      svgHtml = decodeURIComponent(qrCode.slice('data:image/svg+xml,'.length));
-    } else {
-      svgHtml = `<img src="${qrCode}" style="width:180px;height:180px">`;
-    }
-  } catch(e) {
-    svgHtml = `<img src="${qrCode}" style="width:180px;height:180px">`;
-  }
+  const svgHtml = `<img alt="QR code" src="${mfaQrImgSrc(qrCode)}" style="width:100%;height:100%;display:block">`;
 
   let el = document.getElementById('mfa-screen');
   if (!el) { el = document.createElement('div'); el.id = 'mfa-screen'; document.body.appendChild(el); }
@@ -1385,6 +1400,7 @@ window.submitMfaEnroll = async function(factorId) {
 };
 
 async function showMfaVerifyScreen(factorId) {
+  if (document.getElementById('mfa-verify-code')) return; // keep what the person is typing
   document.getElementById('login-screen').hidden = true;
   document.getElementById('app-shell').hidden = true;
 
