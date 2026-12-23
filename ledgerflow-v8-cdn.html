@@ -825,6 +825,8 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 // ════════════════════════════════════════════════════════════
 const SUPA_URL = 'https://ssflitvilylhdeuabfyu.supabase.co';
 const SUPA_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNzZmxpdHZpbHlsaGRldWFiZnl1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM3NTYwNzAsImV4cCI6MjEwOTMzMjA3MH0.yTdW1VYQWJyyk0V8LtP5A8W2IVLZDAbxML61VvyU364';
+// A password-reset link must show the 'Set New Password' form, not the two-factor screen.
+window._pwRecovery = /type=recovery/.test(location.hash + location.search);
 const sb = supabase.createClient(SUPA_URL, SUPA_ANON);
 
 // ════════════════════════════════════════════════════════════
@@ -961,7 +963,7 @@ async function renderPublicInvoice(token) {
       session
     }
   } = await sb.auth.getSession();
-  if (session) await onSignedIn(session.user);
+  if (session && !window._pwRecovery) await onSignedIn(session.user);
   // Back from Stripe's setup page: land on Invoices, where the connection status is refreshed
   try {
     if (session && new URLSearchParams(location.search).get('stripe') && STATE.clientRow && !STATE.isStaff) {
@@ -971,9 +973,12 @@ async function renderPublicInvoice(token) {
   sb.auth.onAuthStateChange((ev, session) => {
     if (ev === 'PASSWORD_RECOVERY') {
       // Show a "set new password" form instead of the app
+      window._pwRecovery = true;
+      hideMfaScreen();
       showPasswordResetForm();
       return;
     }
+    if (window._pwRecovery && session) return; // finish the password form first
     if (session) onSignedIn(session.user);else onSignedOut();
   });
 
@@ -1212,8 +1217,12 @@ function showPasswordResetForm() {
       } else {
         msg.style.color = 'var(--green)';
         msg.textContent = '✓ Password updated! Signing you in…';
-        setTimeout(() => {
+        setTimeout(async () => {
           el.remove();
+          window._pwRecovery = false;
+          try { history.replaceState(null, '', location.pathname); } catch (_) {}
+          const { data: { user: u } } = await sb.auth.getUser();
+          if (u) onSignedIn(u);
         }, 1500);
       }
     });
