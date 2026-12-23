@@ -1344,8 +1344,16 @@ async function _showMfaEnrollScreen() {
   document.getElementById('login-screen').hidden = true;
   document.getElementById('app-shell').hidden = true;
 
-  // Create the TOTP factor
-  const { data: enrollData, error: enrollErr } = await sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'LedgerFlow', friendlyName: 'Authenticator' });
+  // Remove any unfinished setup left over from an earlier try (the server
+  // refuses a second factor with the same name), then create the TOTP factor
+  // with a unique name.
+  try {
+    const { data: lf } = await sb.auth.mfa.listFactors();
+    for (const f of ((lf && lf.all) || [])) {
+      if (f.status === 'unverified') await sb.auth.mfa.unenroll({ factorId: f.id });
+    }
+  } catch (e) { /* best effort */ }
+  const { data: enrollData, error: enrollErr } = await sb.auth.mfa.enroll({ factorType: 'totp', issuer: 'LedgerFlow', friendlyName: 'Authenticator ' + Date.now() });
   if (enrollErr) { alert('MFA setup error: ' + enrollErr.message); return; }
 
   const qrCode  = enrollData.totp.qr_code;
