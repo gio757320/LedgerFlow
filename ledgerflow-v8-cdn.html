@@ -15757,10 +15757,11 @@ function buildBooksCheck(d, client) {
     const led = isCard ? -net : net, ledAuto = isCard ? -auto : auto;
     let diff = '<span style="color:#8a96a3">—</span>';
     if (!isCard && a.subtype !== 'undeposited_funds' && stmt !== null) {
-      const dv = Math.round((net - stmt) * 100) / 100;
+      const asof = (a.net_asof !== null && a.net_asof !== undefined) ? (num(a.net_asof) || 0) : net;
+      const dv = Math.round((asof - stmt) * 100) / 100;
       diff = Math.abs(dv) < 0.005 ? '<span style="color:#24885a;font-weight:600">✓ agrees</span>' : `<span style="color:#b03a3a;font-weight:600">${bizMoney(dv)}</span>`;
     }
-    const stmtTxt = (isCard || stmt === null) ? '<span style="color:#8a96a3">—</span>' : `${bizMoney(stmt)}<div style="font-size:11px;color:#8a96a3">as of ${esc(a.stmt_date || '')}</div>`;
+    const stmtTxt = (isCard || stmt === null) ? '<span style="color:#8a96a3">—</span>' : `${bizMoney(stmt)}<div style="font-size:11px;color:#8a96a3">as of ${esc(a.stmt_date || '')}</div><div style="font-size:11px;color:#8a96a3">ledger that day ${bizMoney((a.net_asof !== null && a.net_asof !== undefined) ? (num(a.net_asof) || 0) : net)}</div>`;
     const recon = a.recon_date ? `${esc(a.recon_date)}<div style="font-size:11px;color:#8a96a3">${bizMoney(num(a.recon_balance) || 0)}</div>` : '<span style="color:#8a96a3">not yet</span>';
     const label = a.subtype === 'undeposited_funds' ? `${esc(a.name)}<div style="font-size:11px;color:#8a96a3">cash &amp; checks on hand</div>` : esc(a.name) + (isCard ? '<div style="font-size:11px;color:#8a96a3">amount owed</div>' : '');
     return `<tr><td style="${td};white-space:normal"><span style="color:#8a96a3">${esc(a.account_number)}</span> ${label}</td><td style="${td};text-align:right">${bizMoney(led)}</td><td style="${td};text-align:right;color:#5b6b7b">${bizMoney(ledAuto)}</td><td style="${td};text-align:right">${stmtTxt}</td><td style="${td};text-align:right">${diff}</td><td style="${td};text-align:right">${a.unmatched || 0}</td><td style="${td}">${recon}</td></tr>`;
@@ -15779,9 +15780,9 @@ function buildBooksCheck(d, client) {
   const oldBlock = oldCode
     ? `<div style="background:#fbf1d9;border:1px solid #e8d49a;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px"><b>${oldCode} entr${oldCode === 1 ? 'y was' : 'ies were'} made by an out-of-date browser tab</b> after automatic posting started, so those records may be counted twice. Ask everyone to refresh the page, then review Journal Entries for that client.</div>`
     : '';
-  const tools = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"><button class="btn" style="padding:7px 12px;font-size:13px" onclick="bkOpenBalances()">Enter opening balances</button>${STATE.isAdmin ? `<button class="btn" style="padding:7px 12px;font-size:13px" onclick="bkBackpost()">Post older records</button>` : ''}</div>`;
+  const tools = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"><button class="btn" style="padding:8px 14px;font-size:13px;font-weight:600;background:#fff;color:#0b1b3a;border:1.5px solid #0b1b3a;border-radius:8px;cursor:pointer" onclick="bkOpenBalances()">Enter opening balances</button>${STATE.isAdmin ? `<button class="btn" style="padding:8px 14px;font-size:13px;font-weight:600;background:#fff;color:#0b1b3a;border:1.5px solid #0b1b3a;border-radius:8px;cursor:pointer" onclick="bkBackpost()">Post older records</button>` : ''}</div>`;
   return rptHeader('Books Check', client, 'Automatic posting started ' + esc(since)) + banner + tools + oldBlock + table + unBlock +
-    `<div style="font-size:12px;color:#5b6b7b;line-height:1.55">Only records entered on or after <b>${esc(since)}</b> are posted automatically. Older activity and opening balances are not in the ledger unless entered by hand, so a difference against the bank statement is normal until they are. The statement balance is the running balance on the last imported line; credit card statements are not compared.</div>`;
+    `<div style="font-size:12px;color:#5b6b7b;line-height:1.55">Only records entered on or after <b>${esc(since)}</b> are posted automatically. Older activity and opening balances are not in the ledger unless entered by hand, so a difference against the bank statement is normal until they are. The difference compares the statement balance with the ledger balance <b>on the statement date</b>, not today’s balance. The statement balance is the running balance on the last imported line; credit card statements are not compared.</div>`;
 }
 
 
