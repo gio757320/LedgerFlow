@@ -2745,7 +2745,8 @@ function showApp() {
 
   // Topbar
   const email = STATE.user.email;
-  document.getElementById('topbar-user').textContent = STATE.isStaff ? email.split('@')[0] : ((_STATE$clientRow = STATE.clientRow) === null || _STATE$clientRow === void 0 ? void 0 : _STATE$clientRow.full_name) || email.split('@')[0];
+  document.getElementById('topbar-user').textContent = STATE.isStaff ? ((STATE.staffRow && STATE.staffRow.full_name) || email.split('@')[0]) : ((_STATE$clientRow = STATE.clientRow) === null || _STATE$clientRow === void 0 ? void 0 : _STATE$clientRow.full_name) || email.split('@')[0];
+  { const tu = document.getElementById('topbar-user'); if (tu && STATE.isStaff && STATE.staffRow) { tu.style.cursor = 'pointer'; tu.title = 'My profile'; tu.onclick = () => staffProfileOpen(STATE.staffRow.id); } }
   document.getElementById('topbar-role-badge').textContent = STATE.isAdmin ? 'Admin' : STATE.isStaff ? 'Staff' : 'Client';
 
   // Sidebar: staff-only sections
@@ -5895,6 +5896,10 @@ async function renderClientOverview(container) {
           <div class="card-h">Services</div>
           <div class="card-body" id="cov-services">—</div>
         </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-h" style="display:flex;align-items:center;justify-content:space-between;gap:8px">🔒 Team notes <span style="font-size:11px;font-weight:500;color:var(--muted)">Only staff can see these. The client never does.</span></div>
+          <div class="card-body" id="cov-notes"><span class="spinner"></span> Loading…</div>
+        </div>
       </div>
       <div class="card">
         <div class="card-h">Quick Shortcuts</div>
@@ -5924,6 +5929,7 @@ async function renderClientOverview(container) {
     sb.from('client_checklist').select('*').eq('client_id', cid).order('sort_order')
   ]);
 
+  try { tnLoad(cid); } catch (e) { console.warn('team notes', e); }
   const docs = docsRes.data || [];
   const pending = docs.filter(d => !d.reviewed).length;
   const el = id => document.getElementById(id);
@@ -14181,6 +14187,12 @@ async function renderStaffAccess(container) {
           </div>
         </div>
         <div style="height:1px;background:var(--border);margin:18px 0"></div>
+        <label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Full name</label>
+        <input id="new-staff-name" type="text" placeholder="e.g. Ana Martinez" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box">
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <div style="flex:1;min-width:150px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Phone (optional)</label><input id="new-staff-phone" type="tel" placeholder="305-555-0100" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box"></div>
+          <div style="flex:1;min-width:150px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Job title (optional)</label><input id="new-staff-title" type="text" placeholder="e.g. Tax preparer" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box"></div>
+        </div>
         <label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Email address</label>
         <input id="new-staff-email" type="email" placeholder="staff@example.com"
           style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box;transition:border-color .15s"
@@ -14263,6 +14275,98 @@ function showStaffTab(tab) {
   });
 }
 
+
+// ════════════════════════════════════════════════════════════
+//  STAFF PROFILE (name, phone, job title) + TEAM NOTES (private, staff only)
+// ════════════════════════════════════════════════════════════
+function staffDisplayName(row) { return (row && (row.full_name || (row.email || '').split('@')[0])) || 'Staff'; }
+window.staffProfileOpen = async function(id) {
+  let row = null;
+  try { const r = await sb.from('firm_staff').select('id,email,full_name,phone,job_title').eq('id', id).maybeSingle(); row = r.data; } catch (_) {}
+  if (!row) { showToast('Could not load that profile.', 'red'); return; }
+  const mine = STATE.staffRow && STATE.staffRow.id === id;
+  document.getElementById('sp-modal')?.remove();
+  const L = 'font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase';
+  const I = 'width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box';
+  const m = document.createElement('div');
+  m.id = 'sp-modal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:210;padding:16px';
+  m.innerHTML = `<div style="background:var(--surface);border-radius:16px;padding:28px;width:100%;max-width:440px;max-height:90vh;overflow-y:auto;box-shadow:0 12px 48px rgba(0,0,0,.4)">
+    <h3 style="font-size:17px;font-weight:700;margin:0 0 4px">${mine ? 'My profile' : 'Staff profile'}</h3>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 16px">${esc(row.email)}</p>
+    <label style="${L}">Full name</label><input id="sp-name" type="text" value="${esc(row.full_name || '')}" placeholder="e.g. Ana Martinez" style="${I}">
+    <label style="${L}">Phone</label><input id="sp-phone" type="tel" value="${esc(row.phone || '')}" placeholder="305-555-0100" style="${I}">
+    <label style="${L}">Job title</label><input id="sp-title" type="text" value="${esc(row.job_title || '')}" placeholder="e.g. Tax preparer" style="${I}">
+    <div id="sp-err" style="color:var(--red);font-size:13px;min-height:18px;margin-bottom:10px"></div>
+    <div style="display:flex;gap:10px"><button class="btn btn-primary" style="flex:1" id="sp-save">Save</button><button class="btn" style="flex:1;border:1.5px solid var(--border)" id="sp-cancel">Cancel</button></div></div>`;
+  document.body.appendChild(m);
+  m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+  document.getElementById('sp-cancel').onclick = () => m.remove();
+  document.getElementById('sp-save').onclick = async () => {
+    const btn = document.getElementById('sp-save'); btn.disabled = true;
+    const { error } = await sb.rpc('staff_update_profile', { p_id: id, p_full_name: document.getElementById('sp-name').value, p_phone: document.getElementById('sp-phone').value, p_job_title: document.getElementById('sp-title').value });
+    if (error) { btn.disabled = false; document.getElementById('sp-err').textContent = 'Could not save: ' + error.message; return; }
+    if (mine && STATE.staffRow) {
+      STATE.staffRow.full_name = document.getElementById('sp-name').value.trim() || null;
+      STATE.staffRow.phone = document.getElementById('sp-phone').value.trim() || null;
+      STATE.staffRow.job_title = document.getElementById('sp-title').value.trim() || null;
+      const tu = document.getElementById('topbar-user'); if (tu) tu.textContent = staffDisplayName(STATE.staffRow);
+    }
+    m.remove(); showToast('✅ Profile saved.', 'green');
+    if (document.getElementById('staff-list-wrap')) loadStaffList();
+  };
+  setTimeout(() => document.getElementById('sp-name')?.focus(), 50);
+};
+
+let _tnStaff = {};
+async function tnLoad(cid) {
+  const box = document.getElementById('cov-notes'); if (!box) return;
+  const [nr, sr] = await Promise.all([
+    sb.from('client_team_notes').select('id,author_id,body,pinned,created_at').eq('client_id', cid).order('created_at', { ascending: false }),
+    sb.from('firm_staff').select('id,full_name,email')
+  ]);
+  if (nr.error) { box.innerHTML = `<div style="color:var(--red);font-size:13px">Could not load notes: ${esc(nr.error.message)}</div>`; return; }
+  _tnStaff = {}; (sr.data || []).forEach(x => { _tnStaff[x.id] = x; });
+  const notes = (nr.data || []).slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.created_at).localeCompare(String(a.created_at)));
+  const myId = STATE.staffRow && STATE.staffRow.id, admin = !!STATE.isAdmin;
+  const list = notes.length ? notes.map(n => {
+    const a = _tnStaff[n.author_id];
+    const can = admin || n.author_id === myId;
+    return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;${n.pinned ? 'background:rgba(201,150,58,.08);border-color:rgba(201,150,58,.35)' : ''}">
+      <div style="font-size:13px;white-space:pre-wrap;word-break:break-word">${esc(n.body)}</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:11px;color:var(--muted)">
+        <span>${n.pinned ? '📌 ' : ''}${esc(a ? staffDisplayName(a) : 'Former staff')} · ${esc(relTime(n.created_at))}</span>
+        <span style="margin-left:auto;display:flex;gap:10px">
+          <a href="#" onclick="tnPin('${esc(n.id)}',${n.pinned ? 'false' : 'true'});return false" style="color:var(--accent)">${n.pinned ? 'Unpin' : 'Pin'}</a>
+          ${can ? `<a href="#" onclick="tnDelete('${esc(n.id)}');return false" style="color:var(--red)">Delete</a>` : ''}
+        </span></div></div>`;
+  }).join('') : '<div style="color:var(--muted);font-size:13px;margin-bottom:10px">No notes yet. Leave a note for your team, like “waiting on W-2, call Monday”.</div>';
+  box.innerHTML = `<textarea id="tn-body" rows="3" maxlength="5000" placeholder="Write a note for your team…" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:8px"></textarea>
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><button class="btn btn-primary" id="tn-add" onclick="tnAdd()">Add note</button><span id="tn-err" style="color:var(--red);font-size:12px"></span></div>${list}`;
+}
+window.tnAdd = async function() {
+  const cid = STATE.selectedClientId, ta = document.getElementById('tn-body'), err = document.getElementById('tn-err');
+  const body = (ta?.value || '').trim();
+  if (err) err.textContent = '';
+  if (!body) { if (err) err.textContent = 'Please write a note first.'; return; }
+  if (!STATE.staffRow || !STATE.staffRow.id) { if (err) err.textContent = 'Your staff profile was not found.'; return; }
+  const btn = document.getElementById('tn-add'); if (btn) btn.disabled = true;
+  const { error } = await sb.from('client_team_notes').insert({ client_id: cid, author_id: STATE.staffRow.id, body });
+  if (error) { if (btn) btn.disabled = false; if (err) err.textContent = 'Could not save: ' + error.message; return; }
+  tnLoad(cid);
+};
+window.tnPin = async function(id, pin) {
+  const { error } = await sb.from('client_team_notes').update({ pinned: !!pin }).eq('id', id);
+  if (error) { showToast('Could not update: ' + error.message, 'red'); return; }
+  tnLoad(STATE.selectedClientId);
+};
+window.tnDelete = async function(id) {
+  if (!confirm('Delete this note? This cannot be undone.')) return;
+  const { error } = await sb.from('client_team_notes').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  tnLoad(STATE.selectedClientId);
+};
+
 async function loadStaffList() {
   const wrap = document.getElementById('staff-list-wrap');
   if (!wrap) return;
@@ -14286,9 +14390,10 @@ async function loadStaffList() {
           <div style="width:44px;height:44px;border-radius:50%;background:${avatarColor};color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex-shrink:0">${initials}</div>
           <div style="flex:1;min-width:0">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span style="font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis">${esc(s.email)}</span>
+              <span style="font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis">${esc(s.full_name || s.email)}</span>
               ${isMe ? '<span style="font-size:11px;padding:2px 8px;border-radius:20px;background:var(--bg);border:1px solid var(--border);color:var(--muted)">You</span>' : ''}
             </div>
+            ${(s.full_name || s.job_title || s.phone) ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${[s.full_name ? esc(s.email) : '', esc(s.job_title || ''), esc(s.phone || '')].filter(Boolean).join(' · ')}</div>` : '<div style="font-size:12px;color:var(--muted);margin-top:2px;font-style:italic">No name or phone yet</div>'}
             <div style="display:flex;align-items:center;gap:8px;margin-top:4px">
               <span style="font-size:12px;font-weight:600;padding:2px 10px;border-radius:20px;
                 background:${isAdmin?'rgba(201,150,58,.13)':'rgba(46,158,107,.12)'};
@@ -14299,6 +14404,7 @@ async function loadStaffList() {
               ${!s.auth_user_id ? '<span style="font-size:11px;padding:2px 8px;border-radius:20px;background:rgba(201,150,58,.12);color:var(--gold);border:1px solid rgba(201,150,58,.2)">⏳ Pending signup</span>' : ''}
             </div>
           </div>
+          ${isMe ? `<div style="flex-shrink:0"><button onclick="staffProfileOpen('${esc(s.id)}')" style="padding:5px 12px;border-radius:7px;border:1.5px solid var(--border);background:none;color:var(--text);font-size:12px;font-weight:600;cursor:pointer">👤 My profile</button></div>` : ''}
           ${!isMe ? `
           <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap">
             <select onchange="changeStaffRole('${esc(s.id)}', this.value)"
@@ -14306,6 +14412,10 @@ async function loadStaffList() {
               <option value="staff" ${s.role==='staff'?'selected':''}>Staff</option>
               <option value="admin" ${s.role==='admin'?'selected':''}>Admin</option>
             </select>
+            <button onclick="staffProfileOpen('${esc(s.id)}')"
+              style="padding:5px 12px;border-radius:7px;border:1.5px solid var(--border);background:none;color:var(--text);font-size:12px;font-weight:600;cursor:pointer">
+              👤 Profile
+            </button>
             <button onclick="openEditPermsModal('${esc(s.id)}','${esc(s.email)}')"
               style="padding:5px 12px;border-radius:7px;border:1.5px solid var(--border);background:none;color:var(--text);font-size:12px;font-weight:600;cursor:pointer">
               ✏️ Permissions
@@ -14358,6 +14468,7 @@ async function loadStaffRegionBadges(staffId) {
 }
 
 window.openAddStaffModal = function() {
+  ['new-staff-name', 'new-staff-phone', 'new-staff-title'].forEach(i => { const el = document.getElementById(i); if (el) el.value = ''; });
   document.getElementById('new-staff-email').value = '';
   document.getElementById('add-staff-err').textContent = '';
   document.getElementById('new-staff-role').value = 'staff';
@@ -14386,7 +14497,10 @@ window.submitAddStaff = async function() {
     authUserId = users?.[0]?.id || null;
   } catch(_) { /* RPC may not exist yet — proceed with null */ }
 
-  const { error: insErr } = await sb.from('firm_staff').insert({ email, role, permissions, auth_user_id: authUserId });
+  const fullName = (document.getElementById('new-staff-name')?.value || '').trim();
+  const phone = (document.getElementById('new-staff-phone')?.value || '').trim();
+  const jobTitle = (document.getElementById('new-staff-title')?.value || '').trim();
+  const { error: insErr } = await sb.from('firm_staff').insert({ email, role, permissions, auth_user_id: authUserId, full_name: fullName || null, phone: phone || null, job_title: jobTitle || null });
   if (insErr && insErr.code === '23505') { errEl.textContent = 'That email is already a staff member.'; return; }
   if (insErr) { errEl.textContent = 'Error: ' + insErr.message; return; }
 
