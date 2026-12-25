@@ -15949,8 +15949,24 @@ function buildCfoDashboard(d, client, from, to) {
   const apCard = bizCard('What the client owes vendors', 'Unpaid bills by how late they are, as of today', agingTable(ap, 'No unpaid bills with a due date.', 'Vendor'), true);
 
   const grid = (...cards) => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-bottom:14px">${cards.join('')}</div>`;
+  // numbers kept for the Excel / Google Sheets download
+  window._cfoExport = { client, from, to, today,
+    kpi: [
+      ['Revenue', rv, rvP, 'c', 'Selected period vs the period of the same length right before'],
+      ['Expenses', ex, exP, 'c', 'Selected period vs the period of the same length right before'],
+      ['Net profit', net, netP, 'c', 'Revenue minus expenses'],
+      ['Profit margin', margin == null ? null : margin / 100, rvP > 0 ? netP / rvP : null, 'p', 'Net profit divided by revenue'],
+      ['Cash in bank', cash, null, 'c', cash == null ? 'No posted bank entries yet' : 'From posted bank entries, as of today'],
+      ['Customers owe', ar.grand, null, 'c', `${d.unpaid.length} open invoice(s), ${arOver} overdue, as of today`],
+      ['Client owes vendors', ap.grand, null, 'c', `${d.bills.length} unpaid bill(s), ${apOver} overdue, as of today`]],
+    months: keys.map(k => cfoMonthLabel(k, true)), revM, expM,
+    cmp: cols.map(c => ({ label: c[0], r: c[1].r, e: c[1].e, n: c[1].n, m: c[1].m == null ? null : c[1].m / 100 })),
+    cats, cust, vend, ar, ap, rv, ex };
+  const dl = `<div class="btn-print-rpt" style="display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;margin:-6px 0 12px"><span style="font-size:11.5px;color:var(--muted)">Opens in Excel and Google Sheets</span>` +
+    `<button onclick="cfoDownloadXlsx()" style="display:flex;align-items:center;gap:6px;padding:7px 14px;background:#fff;color:var(--navy);border:1.5px solid var(--navy);border-radius:7px;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap">⬇ Download Excel / Google Sheets</button></div>`;
   return `<div class="card"><div class="card-body" style="padding:24px">
     ${rptHeader('CFO Dashboard', client, `${from} to ${to}`)}
+    ${dl}
     ${kpis}
     ${grid(trend)}
     ${grid(compare, catCard)}
@@ -15960,6 +15976,63 @@ function buildCfoDashboard(d, client, from, to) {
     <div style="font-size:11.5px;color:var(--muted);line-height:1.5">Revenue is income entries plus paid invoices (before sales tax), and expenses are the expenses entered, the same rules as the client's Business snapshot and Transactions. Percent changes compare with the period of the same length right before this one. Aging is as of today. This summarizes the records in LedgerFlow and is not a bank statement.</div>
   </div></div>`;
 }
+
+
+// Download the CFO Dashboard as an .xlsx (opens in Excel and Google Sheets). Text is always written as text, never as a formula.
+window.cfoDownloadXlsx = function () {
+  const E = window._cfoExport;
+  if (!E) { showToast('Open the CFO Dashboard first.', 'red'); return; }
+  if (typeof XLSX === 'undefined') { showToast('Excel library not loaded yet — please try again in a moment.', 'error'); return; }
+  const r2 = v => Math.round(v * 100) / 100;
+  const CUR = '"$"#,##0.00;[Red]-"$"#,##0.00', PCT = '0.0%';
+  const n = (v, z) => (v == null || !isFinite(v)) ? '' : { t: 'n', v: z === PCT ? Math.round(v * 10000) / 10000 : r2(v), z: z || CUR };
+  const f = (formula, v, z) => ({ t: 'n', f: formula, v: z === PCT ? Math.round(v * 10000) / 10000 : r2(v), z: z || CUR });
+  const sheet = (rows, widths) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({ wch: w })); return ws; };
+  const wb = XLSX.utils.book_new();
+
+  // Summary
+  const sum = [['CFO Dashboard'], ['Client', E.client], ['Period', `${E.from} to ${E.to}`], ['Prepared', E.today], [],
+    ['Key number', 'This period', 'Previous period', 'Note']];
+  E.kpi.forEach(k => sum.push([k[0], n(k[1], k[3] === 'p' ? PCT : CUR), n(k[2], k[3] === 'p' ? PCT : CUR), k[4]]));
+  sum.push([], ['Month comparison', ...E.cmp.map(c => c.label)],
+    ['Revenue', ...E.cmp.map(c => n(c.r))], ['Expenses', ...E.cmp.map(c => n(c.e))], ['Net profit', ...E.cmp.map(c => n(c.n))], ['Profit margin', ...E.cmp.map(c => n(c.m, PCT))], [],
+    ['Revenue is income entries plus paid invoices (before sales tax); expenses are the expenses entered; aging is as of today. Summary of the records in LedgerFlow, not a bank statement.']);
+  XLSX.utils.book_append_sheet(wb, sheet(sum, [24, 18, 18, 60]), 'Summary');
+
+  // Monthly trend (net and totals are formulas)
+  const mt = [['Month', 'Revenue', 'Expenses', 'Net']];
+  E.months.forEach((m, i) => mt.push([m, n(E.revM[i]), n(E.expM[i]), f(`B${i + 2}-C${i + 2}`, E.revM[i] - E.expM[i])]));
+  const L = E.months.length + 1;
+  mt.push(['Total', f(`SUM(B2:B${L})`, E.revM.reduce((a, b) => a + b, 0)), f(`SUM(C2:C${L})`, E.expM.reduce((a, b) => a + b, 0)), f(`SUM(D2:D${L})`, E.revM.reduce((a, b) => a + b, 0) - E.expM.reduce((a, b) => a + b, 0))]);
+  XLSX.utils.book_append_sheet(wb, sheet(mt, [16, 16, 16, 16]), 'Monthly trend');
+
+  // Ranked lists with share
+  const ranked = (title, list, total, head) => {
+    const rows = [[head, title, 'Share']]; list.forEach((x, i) => rows.push([x.name, n(x.total), n(total > 0 ? x.total / total : null, PCT)]));
+    const L2 = list.length + 1; rows.push(['Total', f(`SUM(B2:B${Math.max(L2, 2)})`, list.reduce((a, x) => a + x.total, 0)), '']); return rows;
+  };
+  XLSX.utils.book_append_sheet(wb, sheet(ranked('Expenses', E.cats, E.ex, 'Category'), [34, 16, 10]), 'Expense categories');
+  XLSX.utils.book_append_sheet(wb, sheet(ranked('Revenue', E.cust, E.rv, 'Customer'), [34, 16, 10]), 'Top customers');
+  XLSX.utils.book_append_sheet(wb, sheet(ranked('Expenses', E.vend, E.ex, 'Vendor'), [34, 16, 10]), 'Top vendors');
+
+  // Aging
+  const aging = (a, head) => {
+    const rows = [[head, ...a.buckets, 'Total']];
+    a.list.forEach((r, i) => rows.push([r.name, ...r.b.map(v => n(v)), f(`SUM(B${i + 2}:F${i + 2})`, r.total)]));
+    const L3 = Math.max(a.list.length + 1, 2);
+    rows.push(['Total', ...a.tot.map((v, i) => f(`SUM(${'BCDEF'[i]}2:${'BCDEF'[i]}${L3})`, v)), f(`SUM(G2:G${L3})`, a.grand)]); return rows;
+  };
+  XLSX.utils.book_append_sheet(wb, sheet(aging(E.ar, 'Customer'), [30, 14, 14, 14, 14, 14, 14]), 'Receivables aging');
+  XLSX.utils.book_append_sheet(wb, sheet(aging(E.ap, 'Vendor'), [30, 14, 14, 14, 14, 14, 14]), 'Payables aging');
+
+  const safe = String(E.client || 'Client').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') || 'Client';
+  const name = `CFO-Dashboard-${safe}-${E.from}-to-${E.to}.xlsx`;
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const url = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  showToast('Excel file downloaded. Open it in Excel, or upload it to Google Drive to open in Google Sheets.');
+};
 
 function buildIncomeSummary(rows, client, dates) {
   const byCategory = {};
