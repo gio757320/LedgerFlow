@@ -8435,7 +8435,8 @@ const CAL_KINDS = {
   collect: { l: 'Money to collect',  c: '#2e9e6b' },
   task:    { l: 'Tasks',             c: '#3b6fd4' },
   firminv: { l: 'Firm invoices',     c: '#b8860b' },
-  close:   { l: 'Month-end close',   c: '#7b4fb8' }
+  close:   { l: 'Month-end close',   c: '#7b4fb8' },
+  bday:    { l: 'Birthdays',         c: '#d6336c' }
 };
 function calIso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 async function renderCalendar(container) {
@@ -8460,13 +8461,14 @@ async function calLoad() {
   const today = new Date();
   const closeOk = staff && (c.y < today.getFullYear() || (c.y === today.getFullYear() && c.m <= today.getMonth()));
   const period = calIso(new Date(c.y, c.m - 1, 1));
-  const [bills, cols, tasks, finv, close, fbills] = await Promise.all([
+  const [bills, cols, tasks, finv, close, fbills, staffB] = await Promise.all([
     safe(scope(sb.from('expenses').select('id,client_id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('client_invoices').select('id,client_id,customer_name,total,due_date,status').eq('status', 'sent').not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('client_tasks').select('id,client_id,title,due_date').eq('completed', false).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('invoices').select('id,client_id,invoice_number,amount,due_date,status,paid_date').is('paid_date', null).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     closeOk ? sb.rpc('firm_close_queue', { p_period: period }).then(r => r.data || [], () => []) : Promise.resolve([]),
-    staffAll ? safe(sb.from('firm_expenses').select('id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to).limit(1000)) : Promise.resolve([])
+    staffAll ? safe(sb.from('firm_expenses').select('id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to).limit(1000)) : Promise.resolve([]),
+    staffAll ? safe(sb.from('firm_staff').select('id,email,full_name,birth_date').not('birth_date', 'is', null)) : Promise.resolve([])
   ]);
   const ok = r => !ids || ids.has(r.client_id);
   const items = [];
@@ -8476,12 +8478,19 @@ async function calLoad() {
   finv.filter(r => ok(r) && !['paid', 'void'].includes(String(r.status || '').toLowerCase())).forEach(r => items.push({ k: 'firminv', cid: r.client_id, date: r.due_date, label: 'Invoice ' + (r.invoice_number || '') + ' from the firm', amt: Number(r.amount) || 0 }));
   (close || []).filter(r => (!cid || r.client_id === cid) && r.due_date).forEach(r => items.push({ k: 'close', cid: r.client_id, date: r.due_date, label: 'Close the books — ' + r.step }));
   fbills.forEach(r => items.push({ k: 'bill', cid: '__firm', date: r.due_date, label: r.merchant || 'Bill', amt: Number(r.amount) || 0 }));
-  items.forEach(it => { it.client = it.cid === '__firm' ? 'Firm (own books)' : (names[it.cid] || ''); });
+  staffB.forEach(r => {
+    const md = String(r.birth_date).slice(5);
+    for (let y = new Date(from + 'T12:00:00').getFullYear(); y <= new Date(to + 'T12:00:00').getFullYear(); y++) {
+      const dt = y + '-' + md; if (dt >= from && dt <= to) items.push({ k: 'bday', cid: '__bday', date: dt, label: '🎂 ' + staffDisplayName(r) + "'s birthday" });
+    }
+  });
+  items.forEach(it => { it.client = it.cid === '__bday' ? '' : it.cid === '__firm' ? 'Firm (own books)' : (names[it.cid] || ''); });
   items.sort((a, b) => a.date.localeCompare(b.date));
   c.items = items;
 }
 function calGo(i) {
   const it = (window._cal.list || [])[i]; if (!it) return;
+  if (it.cid === '__bday') return;
   if (it.cid === '__firm') { navigateTo('firmexpenses'); return; }
   const scr = it.k === 'bill' ? 'billtracker' : it.k === 'collect' ? 'incometracker' : (STATE.isStaff ? 'client-overview' : 'bizhome');
   if (STATE.isStaff) selectClientAndNavigate(it.cid, scr); else navigateTo(scr);
@@ -8513,8 +8522,9 @@ function calDraw() {
   if (sum('collect').length) parts.push(`${sum('collect').length} invoice${sum('collect').length > 1 ? 's' : ''} to collect (${bizMoney(money('collect'))})`);
   if (sum('firminv').length) parts.push(`${sum('firminv').length} firm invoice${sum('firminv').length > 1 ? 's' : ''} (${bizMoney(money('firminv'))})`);
   if (sum('task').length) parts.push(`${sum('task').length} task${sum('task').length > 1 ? 's' : ''}`);
+  if (sum('bday').length) parts.push(`${sum('bday').length} birthday${sum('bday').length > 1 ? 's' : ''} 🎂`);
   if (sum('close').length) parts.push(`${sum('close').length} month-end close${sum('close').length > 1 ? 's' : ''}`);
-  const present = ['bill', 'collect', 'task', 'firminv', 'close'].filter(k => c.items.some(i => i.k === k));
+  const present = ['bill', 'collect', 'task', 'firminv', 'close', 'bday'].filter(k => c.items.some(i => i.k === k));
   const chips = bizChips('cal', c.filter, [['all', 'All'], ...present.map(k => [k, CAL_KINDS[k].l])]);
   let cells = '';
   for (let i = 0; i < 42; i++) {
@@ -8534,7 +8544,7 @@ function calDraw() {
   c.list = listItems;
   const rows = listItems.map((it, n) => {
     const late = it.date < today;
-    return `<div class="cal-row"><i style="background:${CAL_KINDS[it.k].c}"></i><div class="cal-what">${esc(it.label)}${staffAll && it.client ? ` <small>${esc(it.client)}</small>` : ''}</div>${it.amt ? `<div class="tk-num">${bizMoney(it.amt)}</div>` : ''}<div style="font-size:12px;${late ? 'color:var(--red);font-weight:600' : 'color:var(--muted)'}">${esc(fmtDate(it.date))} · ${esc(bizWhen(it.date, today))}</div><button class="btn btn-secondary" style="font-size:12px;padding:4px 10px" onclick="calGo(${n})">Open</button></div>`;
+    return `<div class="cal-row"><i style="background:${CAL_KINDS[it.k].c}"></i><div class="cal-what">${esc(it.label)}${staffAll && it.client ? ` <small>${esc(it.client)}</small>` : ''}</div>${it.amt ? `<div class="tk-num">${bizMoney(it.amt)}</div>` : ''}<div style="font-size:12px;${late ? 'color:var(--red);font-weight:600' : 'color:var(--muted)'}">${esc(fmtDate(it.date))} · ${esc(bizWhen(it.date, today))}</div>${it.k === 'bday' ? '' : '<button class="btn btn-secondary" style="font-size:12px;padding:4px 10px" onclick="calGo('+n+')">Open</button>'}</div>`;
   }).join('') || '<div style="color:var(--muted);font-size:13px;padding:10px 4px">Nothing due' + (c.sel ? ' on this day.' : ' right now. 🎉') + '</div>';
   wrap.innerHTML = `
     <div class="cal-bar"><button class="cal-nav" onclick="calMove(-1)" aria-label="Previous month">‹</button><div class="cal-title">${esc(monthName)}</div><button class="cal-nav" onclick="calMove(1)" aria-label="Next month">›</button><button class="cal-nav" onclick="calMove(0)">Today</button></div>
@@ -14193,6 +14203,8 @@ async function renderStaffAccess(container) {
           <div style="flex:1;min-width:150px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Phone (optional)</label><input id="new-staff-phone" type="tel" placeholder="305-555-0100" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box"></div>
           <div style="flex:1;min-width:150px"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Job title (optional)</label><input id="new-staff-title" type="text" placeholder="e.g. Tax preparer" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box"></div>
         </div>
+        <label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Date of birth (optional)</label>
+        <input id="new-staff-dob" type="date" style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box">
         <label style="font-size:12px;font-weight:600;display:block;margin-bottom:5px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase">Email address</label>
         <input id="new-staff-email" type="email" placeholder="staff@example.com"
           style="width:100%;padding:10px 12px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:14px;box-sizing:border-box;transition:border-color .15s"
@@ -14282,7 +14294,7 @@ function showStaffTab(tab) {
 function staffDisplayName(row) { return (row && (row.full_name || (row.email || '').split('@')[0])) || 'Staff'; }
 window.staffProfileOpen = async function(id) {
   let row = null;
-  try { const r = await sb.from('firm_staff').select('id,email,full_name,phone,job_title').eq('id', id).maybeSingle(); row = r.data; } catch (_) {}
+  try { const r = await sb.from('firm_staff').select('id,email,full_name,phone,job_title,birth_date').eq('id', id).maybeSingle(); row = r.data; } catch (_) {}
   if (!row) { showToast('Could not load that profile.', 'red'); return; }
   const mine = STATE.staffRow && STATE.staffRow.id === id;
   document.getElementById('sp-modal')?.remove();
@@ -14297,6 +14309,7 @@ window.staffProfileOpen = async function(id) {
     <label style="${L}">Full name</label><input id="sp-name" type="text" value="${esc(row.full_name || '')}" placeholder="e.g. Ana Martinez" style="${I}">
     <label style="${L}">Phone</label><input id="sp-phone" type="tel" value="${esc(row.phone || '')}" placeholder="305-555-0100" style="${I}">
     <label style="${L}">Job title</label><input id="sp-title" type="text" value="${esc(row.job_title || '')}" placeholder="e.g. Tax preparer" style="${I}">
+    <label style="${L}">Date of birth</label><input id="sp-dob" type="date" value="${esc(row.birth_date || '')}" style="${I}">
     <div id="sp-err" style="color:var(--red);font-size:13px;min-height:18px;margin-bottom:10px"></div>
     <div style="display:flex;gap:10px"><button class="btn btn-primary" style="flex:1" id="sp-save">Save</button><button class="btn" style="flex:1;border:1.5px solid var(--border)" id="sp-cancel">Cancel</button></div></div>`;
   document.body.appendChild(m);
@@ -14304,12 +14317,13 @@ window.staffProfileOpen = async function(id) {
   document.getElementById('sp-cancel').onclick = () => m.remove();
   document.getElementById('sp-save').onclick = async () => {
     const btn = document.getElementById('sp-save'); btn.disabled = true;
-    const { error } = await sb.rpc('staff_update_profile', { p_id: id, p_full_name: document.getElementById('sp-name').value, p_phone: document.getElementById('sp-phone').value, p_job_title: document.getElementById('sp-title').value });
+    const { error } = await sb.rpc('staff_update_profile', { p_id: id, p_full_name: document.getElementById('sp-name').value, p_phone: document.getElementById('sp-phone').value, p_job_title: document.getElementById('sp-title').value, p_birth_date: document.getElementById('sp-dob').value || null });
     if (error) { btn.disabled = false; document.getElementById('sp-err').textContent = 'Could not save: ' + error.message; return; }
     if (mine && STATE.staffRow) {
       STATE.staffRow.full_name = document.getElementById('sp-name').value.trim() || null;
       STATE.staffRow.phone = document.getElementById('sp-phone').value.trim() || null;
       STATE.staffRow.job_title = document.getElementById('sp-title').value.trim() || null;
+      STATE.staffRow.birth_date = document.getElementById('sp-dob').value || null;
       const tu = document.getElementById('topbar-user'); if (tu) tu.textContent = staffDisplayName(STATE.staffRow);
     }
     m.remove(); showToast('✅ Profile saved.', 'green');
@@ -14393,7 +14407,7 @@ async function loadStaffList() {
               <span style="font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis">${esc(s.full_name || s.email)}</span>
               ${isMe ? '<span style="font-size:11px;padding:2px 8px;border-radius:20px;background:var(--bg);border:1px solid var(--border);color:var(--muted)">You</span>' : ''}
             </div>
-            ${(s.full_name || s.job_title || s.phone) ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${[s.full_name ? esc(s.email) : '', esc(s.job_title || ''), esc(s.phone || '')].filter(Boolean).join(' · ')}</div>` : '<div style="font-size:12px;color:var(--muted);margin-top:2px;font-style:italic">No name or phone yet</div>'}
+            ${(s.full_name || s.job_title || s.phone || s.birth_date) ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${[s.full_name ? esc(s.email) : '', esc(s.job_title || ''), esc(s.phone || ''), s.birth_date ? '🎂 ' + esc(new Date(s.birth_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })) : ''].filter(Boolean).join(' · ')}</div>` : '<div style="font-size:12px;color:var(--muted);margin-top:2px;font-style:italic">No name or phone yet</div>'}
             <div style="display:flex;align-items:center;gap:8px;margin-top:4px">
               <span style="font-size:12px;font-weight:600;padding:2px 10px;border-radius:20px;
                 background:${isAdmin?'rgba(201,150,58,.13)':'rgba(46,158,107,.12)'};
@@ -14468,7 +14482,7 @@ async function loadStaffRegionBadges(staffId) {
 }
 
 window.openAddStaffModal = function() {
-  ['new-staff-name', 'new-staff-phone', 'new-staff-title'].forEach(i => { const el = document.getElementById(i); if (el) el.value = ''; });
+  ['new-staff-name', 'new-staff-phone', 'new-staff-title', 'new-staff-dob'].forEach(i => { const el = document.getElementById(i); if (el) el.value = ''; });
   document.getElementById('new-staff-email').value = '';
   document.getElementById('add-staff-err').textContent = '';
   document.getElementById('new-staff-role').value = 'staff';
@@ -14500,7 +14514,7 @@ window.submitAddStaff = async function() {
   const fullName = (document.getElementById('new-staff-name')?.value || '').trim();
   const phone = (document.getElementById('new-staff-phone')?.value || '').trim();
   const jobTitle = (document.getElementById('new-staff-title')?.value || '').trim();
-  const { error: insErr } = await sb.from('firm_staff').insert({ email, role, permissions, auth_user_id: authUserId, full_name: fullName || null, phone: phone || null, job_title: jobTitle || null });
+  const { error: insErr } = await sb.from('firm_staff').insert({ email, role, permissions, auth_user_id: authUserId, full_name: fullName || null, phone: phone || null, job_title: jobTitle || null, birth_date: (document.getElementById('new-staff-dob')?.value || '') || null });
   if (insErr && insErr.code === '23505') { errEl.textContent = 'That email is already a staff member.'; return; }
   if (insErr) { errEl.textContent = 'Error: ' + insErr.message; return; }
 
