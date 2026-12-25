@@ -15520,7 +15520,8 @@ window.onRptClientChange = function() {
       tile('tb', '📋 Trial Balance', 'Debits and credits by account'),
       tile('cashflow', '💧 Cash Flow', 'Money in and out, by month'),
       tile('income-summary', '💰 Income', 'Money received, by category'),
-      tile('expense-summary', '💸 Expenses', 'Spending, by category')
+      tile('expense-summary', '💸 Expenses', 'Spending, by category'),
+      tile('bookscheck', '✅ Books Check', 'Is everything in the ledger? Ledger vs bank, by account')
     ]).join('') + '</div>';
   }
 
@@ -15590,6 +15591,15 @@ window.runReport = async function(type) {
       ]);
       out.innerHTML = buildCashFlow(inc, paid, exp, from, to, clientName, dateLabel);
     } catch (e) { out.innerHTML = `<div class="alert alert-red">${esc(e.message || 'Could not build the report.')}</div>`; }
+    return;
+  }
+
+  if (type === 'bookscheck') {
+    try {
+      const { data, error } = await sb.rpc('ledger_check', { p_client: clientId });
+      if (error) throw error;
+      out.innerHTML = buildBooksCheck(data, clientName);
+    } catch (e) { out.innerHTML = `<div class="alert alert-red">${esc(e.message || 'Could not run the Books Check.')}</div>`; }
     return;
   }
 
@@ -15727,6 +15737,48 @@ function cfoAging(rows, today) {                // rows: {name, amount, due}
     o.b[i] += r.amount; o.total += r.amount; tot[i] += r.amount;
   }
   return { buckets: B, list: Object.values(by).sort((x, y) => y.total - x.total || x.name.localeCompare(y.name)), tot, grand: tot.reduce((s, v) => s + v, 0) };
+}
+
+// Books Check (staff): is every record in the ledger, and does each bank / card account agree with its statement?
+function buildBooksCheck(d, client) {
+  const since = d.since ? new Date(d.since).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'America/New_York' }) : '';
+  const num = v => (v === null || v === undefined || v === '') ? null : parseFloat(v);
+  const accts = d.accounts || [], unposted = d.unposted || [], oldCode = d.old_code_entries || 0;
+  const bad = unposted.length + oldCode;
+  const th = 'text-align:left;padding:8px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#5b6b7b;border-bottom:1px solid #e2e8ef;white-space:nowrap';
+  const td = 'padding:9px 10px;border-bottom:1px solid #eef2f6;font-variant-numeric:tabular-nums;white-space:nowrap';
+  const banner = bad
+    ? `<div style="background:#fbf1d9;border:1px solid #e8d49a;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px"><b>${bad} item${bad === 1 ? '' : 's'} need a look</b> — see below.</div>`
+    : `<div style="background:#e6f4ec;border:1px solid #b9dfc9;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px"><b>All good.</b> Every record entered since ${esc(since)} has its ledger entry (${d.auto_entries || 0} automatic entr${d.auto_entries === 1 ? 'y' : 'ies'}).</div>`;
+  const rows = accts.map(a => {
+    const isCard = String(a.type).toLowerCase() === 'liability';
+    const net = num(a.net) || 0, auto = num(a.net_auto) || 0, stmt = num(a.stmt_balance);
+    const led = isCard ? -net : net, ledAuto = isCard ? -auto : auto;
+    let diff = '<span style="color:#8a96a3">—</span>';
+    if (!isCard && a.subtype !== 'undeposited_funds' && stmt !== null) {
+      const dv = Math.round((net - stmt) * 100) / 100;
+      diff = Math.abs(dv) < 0.005 ? '<span style="color:#24885a;font-weight:600">✓ agrees</span>' : `<span style="color:#b03a3a;font-weight:600">${bizMoney(dv)}</span>`;
+    }
+    const stmtTxt = (isCard || stmt === null) ? '<span style="color:#8a96a3">—</span>' : `${bizMoney(stmt)}<div style="font-size:11px;color:#8a96a3">as of ${esc(a.stmt_date || '')}</div>`;
+    const recon = a.recon_date ? `${esc(a.recon_date)}<div style="font-size:11px;color:#8a96a3">${bizMoney(num(a.recon_balance) || 0)}</div>` : '<span style="color:#8a96a3">not yet</span>';
+    const label = a.subtype === 'undeposited_funds' ? `${esc(a.name)}<div style="font-size:11px;color:#8a96a3">cash &amp; checks on hand</div>` : esc(a.name) + (isCard ? '<div style="font-size:11px;color:#8a96a3">amount owed</div>' : '');
+    return `<tr><td style="${td};white-space:normal"><span style="color:#8a96a3">${esc(a.account_number)}</span> ${label}</td><td style="${td};text-align:right">${bizMoney(led)}</td><td style="${td};text-align:right;color:#5b6b7b">${bizMoney(ledAuto)}</td><td style="${td};text-align:right">${stmtTxt}</td><td style="${td};text-align:right">${diff}</td><td style="${td};text-align:right">${a.unmatched || 0}</td><td style="${td}">${recon}</td></tr>`;
+  }).join('');
+  const table = accts.length
+    ? `<div style="overflow-x:auto;background:#fff;border:1px solid #e2e8ef;border-radius:10px;margin-bottom:14px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>
+        <th style="${th}">Account</th><th style="${th};text-align:right">Ledger balance</th><th style="${th};text-align:right">Of which automatic</th><th style="${th};text-align:right">Last statement balance</th><th style="${th};text-align:right">Difference</th><th style="${th};text-align:right">Unmatched lines</th><th style="${th}">Last signed off</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<div class="alert">This client has no bank, cash or credit card accounts in the chart of accounts yet.</div>';
+  const unRows = unposted.map(u => `<tr><td style="${td}">${esc(u.kind)}</td><td style="${td}">${esc(u.d || '')}</td><td style="${td};white-space:normal">${esc((u.label || '').trim() || '—')}</td><td style="${td};text-align:right">${bizMoney(num(u.amount) || 0)}</td></tr>`).join('');
+  const unBlock = unposted.length
+    ? `<div style="font-weight:700;margin:6px 0 6px">Not in the ledger yet (${unposted.length})</div>
+       <div style="font-size:12px;color:#5b6b7b;margin-bottom:8px">These were saved but could not be posted — usually the chart of accounts is missing a bank, Accounts Receivable, Accounts Payable or revenue account. Add it under Chart of Accounts, then edit and save the record again.</div>
+       <div style="overflow-x:auto;background:#fff;border:1px solid #e2e8ef;border-radius:10px;margin-bottom:14px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="${th}">Type</th><th style="${th}">Date</th><th style="${th}">Record</th><th style="${th};text-align:right">Amount</th></tr></thead><tbody>${unRows}</tbody></table></div>`
+    : '';
+  const oldBlock = oldCode
+    ? `<div style="background:#fbf1d9;border:1px solid #e8d49a;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px"><b>${oldCode} entr${oldCode === 1 ? 'y was' : 'ies were'} made by an out-of-date browser tab</b> after automatic posting started, so those records may be counted twice. Ask everyone to refresh the page, then review Journal Entries for that client.</div>`
+    : '';
+  return rptHeader('Books Check', client, 'Automatic posting started ' + esc(since)) + banner + oldBlock + table + unBlock +
+    `<div style="font-size:12px;color:#5b6b7b;line-height:1.55">Only records entered on or after <b>${esc(since)}</b> are posted automatically. Older activity and opening balances are not in the ledger unless entered by hand, so a difference against the bank statement is normal until they are. The statement balance is the running balance on the last imported line; credit card statements are not compared.</div>`;
 }
 
 function buildCfoDashboard(d, client, from, to) {
