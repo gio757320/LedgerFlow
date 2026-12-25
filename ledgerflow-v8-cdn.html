@@ -15598,6 +15598,7 @@ window.runReport = async function(type) {
     try {
       const { data, error } = await sb.rpc('ledger_check', { p_client: clientId });
       if (error) throw error;
+      window._bkClient = clientId;
       out.innerHTML = buildBooksCheck(data, clientName);
     } catch (e) { out.innerHTML = `<div class="alert alert-red">${esc(e.message || 'Could not run the Books Check.')}</div>`; }
     return;
@@ -15768,17 +15769,102 @@ function buildBooksCheck(d, client) {
     ? `<div style="overflow-x:auto;background:#fff;border:1px solid #e2e8ef;border-radius:10px;margin-bottom:14px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>
         <th style="${th}">Account</th><th style="${th};text-align:right">Ledger balance</th><th style="${th};text-align:right">Of which automatic</th><th style="${th};text-align:right">Last statement balance</th><th style="${th};text-align:right">Difference</th><th style="${th};text-align:right">Unmatched lines</th><th style="${th}">Last signed off</th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<div class="alert">This client has no bank, cash or credit card accounts in the chart of accounts yet.</div>';
-  const unRows = unposted.map(u => `<tr><td style="${td}">${esc(u.kind)}</td><td style="${td}">${esc(u.d || '')}</td><td style="${td};white-space:normal">${esc((u.label || '').trim() || '—')}</td><td style="${td};text-align:right">${bizMoney(num(u.amount) || 0)}</td></tr>`).join('');
+  const unRows = unposted.map(u => `<tr><td style="${td}">${esc(u.kind)}</td><td style="${td}">${esc(u.d || '')}</td><td style="${td};white-space:normal">${esc((u.label || '').trim() || '—')}</td><td style="${td};text-align:right">${bizMoney(num(u.amount) || 0)}</td><td style="${td};text-align:right">${(() => { const k = String(u.kind || '').toLowerCase(); const scr = k.indexOf('invoice') === 0 ? 'invoices' : k.indexOf('income') === 0 ? 'incometracker' : (k === 'expense' || k === 'bill payment') ? 'expenses' : ''; return scr ? `<button class="btn" style="padding:4px 10px;font-size:12px" onclick="navigateTo('${scr}')">Open</button>` : ''; })()}</td></tr>`).join('');
   const unBlock = unposted.length
     ? `<div style="font-weight:700;margin:6px 0 6px">Not in the ledger yet (${unposted.length})</div>
-       <div style="font-size:12px;color:#5b6b7b;margin-bottom:8px">These were saved but could not be posted — usually the chart of accounts is missing a bank, Accounts Receivable, Accounts Payable or revenue account. Add it under Chart of Accounts, then edit and save the record again.</div>
-       <div style="overflow-x:auto;background:#fff;border:1px solid #e2e8ef;border-radius:10px;margin-bottom:14px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="${th}">Type</th><th style="${th}">Date</th><th style="${th}">Record</th><th style="${th};text-align:right">Amount</th></tr></thead><tbody>${unRows}</tbody></table></div>`
+       <div style="font-size:12px;color:#5b6b7b;margin-bottom:8px">These were saved but could not be posted — usually the chart of accounts is missing a bank, Accounts Receivable, Accounts Payable or revenue account. Add it under Chart of Accounts, then open the record and save it again.</div>
+       <div style="margin-bottom:8px"><button class="btn" style="padding:6px 12px;font-size:13px" onclick="navigateTo('accounts')">Open Chart of Accounts</button></div>
+       <div style="overflow-x:auto;background:#fff;border:1px solid #e2e8ef;border-radius:10px;margin-bottom:14px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="${th}">Type</th><th style="${th}">Date</th><th style="${th}">Record</th><th style="${th};text-align:right">Amount</th><th style="${th}"></th></tr></thead><tbody>${unRows}</tbody></table></div>`
     : '';
   const oldBlock = oldCode
     ? `<div style="background:#fbf1d9;border:1px solid #e8d49a;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px"><b>${oldCode} entr${oldCode === 1 ? 'y was' : 'ies were'} made by an out-of-date browser tab</b> after automatic posting started, so those records may be counted twice. Ask everyone to refresh the page, then review Journal Entries for that client.</div>`
     : '';
-  return rptHeader('Books Check', client, 'Automatic posting started ' + esc(since)) + banner + oldBlock + table + unBlock +
+  const tools = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px"><button class="btn" style="padding:7px 12px;font-size:13px" onclick="bkOpenBalances()">Enter opening balances</button>${STATE.isAdmin ? `<button class="btn" style="padding:7px 12px;font-size:13px" onclick="bkBackpost()">Post older records</button>` : ''}</div>`;
+  return rptHeader('Books Check', client, 'Automatic posting started ' + esc(since)) + banner + tools + oldBlock + table + unBlock +
     `<div style="font-size:12px;color:#5b6b7b;line-height:1.55">Only records entered on or after <b>${esc(since)}</b> are posted automatically. Older activity and opening balances are not in the ledger unless entered by hand, so a difference against the bank statement is normal until they are. The statement balance is the running balance on the last imported line; credit card statements are not compared.</div>`;
+}
+
+
+// ── Books Check tools: opening balances and posting older records ─────────────────────────
+function bkModal(title, bodyHtml) {
+  closeModal('bk-backdrop');
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop'; bd.id = 'bk-backdrop';
+  bd.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="max-width:640px"><div class="modal-header"><h3>${esc(title)}</h3><button class="modal-close" onclick="closeModal('bk-backdrop')" aria-label="Close">×</button></div><div class="modal-body" id="bk-body">${bodyHtml}</div></div>`;
+  document.body.appendChild(bd);
+}
+function bkNyDate(v) { try { return new Date(v).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' }); } catch (_) { return ''; } }
+
+async function bkOpenBalances() {
+  const cid = window._bkClient; if (!cid) return;
+  const { data, error } = await sb.from('accounts').select('id,account_number,name,type,subtype,is_active').eq('client_id', cid).in('type', ['Asset', 'Liability', 'Equity']).order('account_number');
+  if (error) { showToast(error.message || 'Could not load the accounts', 'red'); return; }
+  const list = (data || []).filter(a => a.is_active !== false && !/^opening balance equity$/i.test(a.name || ''));
+  const groups = ['Asset', 'Liability', 'Equity'].map(t => {
+    const rows = list.filter(a => a.type === t).map(a => `<tr><td style="padding:6px 8px;white-space:normal"><span style="color:#8a96a3">${esc(a.account_number)}</span> ${esc(a.name)}</td><td style="padding:6px 8px;width:140px"><input type="number" step="0.01" inputmode="decimal" data-ob="${esc(a.id)}" data-ty="${t}" oninput="bkObSum()" style="width:130px;text-align:right" aria-label="${esc(a.name)}"></td></tr>`).join('');
+    return rows ? `<div style="font-weight:700;margin:10px 0 4px">${t === 'Asset' ? 'What the business has (assets)' : t === 'Liability' ? 'What the business owes (liabilities)' : 'Owner’s share (equity)'}</div><table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>${rows}</tbody></table>` : '';
+  }).join('');
+  const y = new Date().getFullYear();
+  bkModal('Opening balances', `
+    <div style="font-size:13px;color:#5b6b7b;margin-bottom:10px">Type each account’s balance on the starting date, as it appears on the bank statement or books that day. Leave accounts you don’t need empty. Use a minus sign for an overdrawn bank or for Accumulated Depreciation. Whatever does not balance goes to <b>Opening Balance Equity</b> automatically.</div>
+    <div class="form-group"><label for="bk-ob-date">Balances as of *</label><input id="bk-ob-date" type="date" value="${y}-01-01"></div>
+    <div style="max-height:46vh;overflow:auto;border:1px solid #e2e8ef;border-radius:10px;padding:0 6px 8px">${groups || '<div style="padding:12px">No balance-sheet accounts yet. Add them under Chart of Accounts first.</div>'}</div>
+    <div id="bk-ob-sum" style="font-size:13px;margin-top:10px"></div>
+    <div class="modal-error" id="bk-err"></div>
+    <div class="modal-footer" style="padding:12px 0 0"><button class="btn btn-secondary" onclick="closeModal('bk-backdrop')">Cancel</button><button class="btn btn-primary" id="bk-ob-save" onclick="bkObSave()">Post opening balances</button></div>`);
+  bkObSum();
+}
+function bkObVals() {
+  return [...document.querySelectorAll('#bk-backdrop [data-ob]')].map(i => ({ account: i.dataset.ob, ty: i.dataset.ty, amount: parseFloat(i.value) })).filter(x => isFinite(x.amount) && x.amount !== 0);
+}
+function bkObSum() {
+  const v = bkObVals(); let dr = 0, cr = 0;
+  v.forEach(x => { if (x.ty === 'Asset') { if (x.amount > 0) dr += x.amount; else cr -= x.amount; } else { if (x.amount > 0) cr += x.amount; else dr -= x.amount; } });
+  const plug = Math.round((dr - cr) * 100) / 100, el = document.getElementById('bk-ob-sum');
+  if (el) el.innerHTML = v.length ? `${v.length} balance${v.length === 1 ? '' : 's'} entered. Opening Balance Equity will be <b>${bizMoney(Math.abs(plug))}</b>${plug === 0 ? '' : plug > 0 ? ' (credit)' : ' (debit)'}.` : '';
+}
+async function bkObSave() {
+  const err = document.getElementById('bk-err'), btn = document.getElementById('bk-ob-save');
+  const date = document.getElementById('bk-ob-date').value, v = bkObVals();
+  if (!date) { err.textContent = 'Choose the date of the balances.'; return; }
+  if (!v.length) { err.textContent = 'Enter at least one balance.'; return; }
+  btn.disabled = true; err.textContent = '';
+  const { error } = await sb.rpc('opening_balances_post', { p_client: window._bkClient, p_date: date, p_lines: v.map(x => ({ account: x.account, amount: x.amount })) });
+  btn.disabled = false;
+  if (error) { err.textContent = error.message || 'Could not save.'; return; }
+  closeModal('bk-backdrop'); showToast('✓ Opening balances posted', 'green'); runReport('bookscheck');
+}
+
+async function bkBackpost() {
+  const y = new Date().getFullYear();
+  bkModal('Post older records', `
+    <div style="font-size:13px;color:#5b6b7b;margin-bottom:10px">Automatic posting only covers records entered after it was switched on. Choose how far back to go, then press <b>Preview</b> to see exactly what would be posted. Nothing is saved until you confirm.</div>
+    <div class="form-group"><label for="bk-bp-date">Post everything entered since *</label><input id="bk-bp-date" type="date" value="${y}-01-01"></div>
+    <div id="bk-bp-out"></div><div class="modal-error" id="bk-err"></div>
+    <div class="modal-footer" style="padding:12px 0 0"><button class="btn btn-secondary" onclick="closeModal('bk-backdrop')">Cancel</button><button class="btn btn-primary" id="bk-bp-prev" onclick="bkBpRun(false)">Preview</button></div>`);
+}
+async function bkBpRun(apply) {
+  const err = document.getElementById('bk-err'), out = document.getElementById('bk-bp-out'), date = document.getElementById('bk-bp-date').value;
+  if (!date) { err.textContent = 'Choose a date.'; return; }
+  err.textContent = ''; document.querySelectorAll('#bk-backdrop .modal-footer button').forEach(b => b.disabled = true);
+  const { data, error } = await sb.rpc('ledger_backpost', { p_client: window._bkClient, p_from: date, p_apply: !!apply });
+  document.querySelectorAll('#bk-backdrop .modal-footer button').forEach(b => b.disabled = false);
+  if (error) { err.textContent = error.message || 'Could not do that.'; return; }
+  if (apply) { closeModal('bk-backdrop'); showToast('✓ Older records posted', 'green'); runReport('bookscheck'); return; }
+  const names = { expense: 'expenses', bill_payment: 'bill payments', income: 'income entries', invoice: 'invoices', invoice_payment: 'invoice payments', deposit: 'deposits' };
+  const posted = data.posted || {}, rec = data.records || {};
+  const lines = Object.keys(posted).filter(k => posted[k].entries > 0).map(k => `<li>${posted[k].entries} ${names[k] || esc(k)} — ${bizMoney((parseFloat(posted[k].amount) || 0))}</li>`).join('');
+  const total = Object.keys(posted).reduce((a, k) => a + (posted[k].entries || 0), 0);
+  const old = data.old_code_entries || {};
+  out.innerHTML = `<div style="background:#f4f7fa;border:1px solid #e2e8ef;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:10px">
+      <div style="margin-bottom:6px">Found <b>${rec.expenses || 0}</b> expenses, <b>${rec.income || 0}</b> income entries, <b>${rec.invoices || 0}</b> invoices and <b>${rec.deposits || 0}</b> deposits entered since ${esc(bkNyDate(data.new_start))}.</div>
+      ${total ? `<div><b>${total} ledger entries</b> would be created:</div><ul style="margin:6px 0 0 18px;padding:0">${lines}</ul>` : '<div>Nothing would be posted for that date.</div>'}
+    </div>
+    ${data.not_posted ? `<div style="background:#fbf1d9;border:1px solid #e8d49a;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:10px">${data.not_posted} record${data.not_posted === 1 ? '' : 's'} could not be posted because an account is missing; they will be listed in the Books Check.</div>` : ''}
+    ${old.entries ? `<div style="background:#fbe9e7;border:1px solid #efb8b0;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:10px"><b>Careful:</b> this client already has ${old.entries} ledger entr${old.entries === 1 ? 'y' : 'ies'} (${bizMoney((parseFloat(old.amount) || 0))}) made by the old posting method. If they cover the same records, posting again would count them twice. Check Journal Entries and delete those first, or choose a later date.</div>` : ''}
+    <div style="font-size:12px;color:#5b6b7b">Automatic posting would then start on ${esc(bkNyDate(data.new_start))} (now ${esc(bkNyDate(data.old_start))}).</div>`;
+  const f = document.querySelector('#bk-backdrop .modal-footer');
+  f.innerHTML = `<button class="btn btn-secondary" onclick="closeModal('bk-backdrop')">Cancel</button><button class="btn btn-secondary" onclick="bkBpRun(false)">Preview again</button><button class="btn btn-primary" style="background:var(--green)" onclick="bkBpRun(true)">Post these entries</button>`;
 }
 
 function buildCfoDashboard(d, client, from, to) {
