@@ -541,6 +541,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   .ci-item-row{grid-template-columns:minmax(0,1fr) 52px 74px 74px 22px !important}
   .inv-item-row{grid-template-columns:minmax(0,1fr) 52px 80px 22px !important}
 }
+.lf-lang{display:none;border:1px solid #cdd5df;border-radius:8px;overflow:hidden;margin-right:8px;flex:none}.lf-show-lang .lf-lang{display:inline-flex}.lf-lang button{border:0;background:#fff;color:#6b7a8f;font-size:12px;font-weight:700;padding:5px 10px;cursor:pointer}.lf-lang button.on{background:#0b1b3f;color:#fff}
 </style>
 </head>
 <body>
@@ -548,6 +549,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 <!-- ══ LOGIN SCREEN ══════════════════════════════════════════ -->
 <div id="login-screen">
   <div class="login-card">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:6px"><div class="lf-lang" role="group" aria-label="Language"><button type="button" data-l="en" onclick="lfSetLang('en',true)">EN</button><button type="button" data-l="es" onclick="lfSetLang('es',true)">ES</button></div></div>
     <div class="login-logo">
       <svg class="lf-bars" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="20" width="7" height="12" rx="1.5" fill="#4caf50"/><rect x="13" y="12" width="7" height="20" rx="1.5" fill="#4caf50"/><rect x="24" y="3" width="7" height="29" rx="1.5" fill="#4caf50"/></svg>
       <div>
@@ -806,6 +808,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
         <!-- Active client/business chip -->
         <div id="cp-hdr-chip" style="display:flex;align-items:center;gap:6px;background:#f0f4f8;border-radius:20px;padding:4px 12px;font-size:12px;font-weight:600;color:#1a2535;white-space:nowrap"></div>
         <div class="cp-spacer" style="flex:1"></div>
+        <div class="lf-lang" role="group" aria-label="Language"><button type="button" data-l="en" onclick="lfSetLang('en',true)">EN</button><button type="button" data-l="es" onclick="lfSetLang('es',true)">ES</button></div>
         <!-- Sign out -->
         <button onclick="sb.auth.signOut({scope:'global'})" style="font-size:12px;font-weight:600;color:#6b7a8f;background:none;border:1px solid #e2e8ef;border-radius:6px;padding:5px 12px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:5px">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -819,6 +822,568 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   </div>
 </div>
 
+<script>
+// Spanish phrases for the client portal (English text -> Spanish). Edit here to change wording.
+const LF_ES = {
+"Home": "Inicio",
+"Dashboard": "Panel",
+"Income Tracker": "Registro de ingresos",
+"Bill Tracker": "Control de facturas por pagar",
+"Calendar": "Calendario",
+"Bank and Credit Cards": "Bancos y tarjetas de crédito",
+"Transactions": "Transacciones",
+"Items and Inventory": "Artículos e inventario",
+"Sales (Invoices)": "Ventas (facturas)",
+"Expenses – Bills": "Gastos y facturas por pagar",
+"Customers": "Clientes",
+"Vendors": "Proveedores",
+"Employees": "Empleados",
+"Taxes": "Impuestos",
+"Message Center": "Centro de mensajes",
+"Messages": "Mensajes",
+"Income Tax": "Impuesto sobre la renta",
+"Integrations": "Integraciones",
+"My Account": "Mi cuenta",
+"My Invoices": "Mis facturas",
+"Overview": "Resumen",
+"Documents": "Documentos",
+"Reports": "Informes",
+"Payroll": "Nómina",
+"Reconcile": "Conciliar",
+"Bank Import": "Importar banco",
+"Bank Statement Import": "Importar estado de cuenta bancario",
+"Credit Card Statement Import": "Importar estado de cuenta de tarjeta",
+"Sales Tax": "Impuesto sobre ventas",
+"Tax Returns": "Declaraciones de impuestos",
+"Time Tracking": "Control de tiempo",
+"Time": "Tiempo",
+"Menu": "Menú",
+"Sign out": "Cerrar sesión",
+"Sign in": "Iniciar sesión",
+"Sign in to your account": "Inicie sesión en su cuenta",
+"Secure access for staff and clients": "Acceso seguro para el personal y los clientes",
+"Secure Client Portal": "Portal seguro para clientes",
+"CLIENT PORTAL": "PORTAL DE CLIENTES",
+"Manrique & Associates LLC · Secure Portal": "Manrique & Associates LLC · Portal seguro",
+"by Manrique & Associates": "de Manrique & Associates",
+"by Manrique & Associates LLC": "de Manrique & Associates LLC",
+"Staff": "Personal",
+"Staff login": "Acceso del personal",
+"Client": "Cliente",
+"Client login": "Acceso de clientes",
+"Your email address": "Su correo electrónico",
+"Email address": "Correo electrónico",
+"Email": "Correo electrónico",
+"Password": "Contraseña",
+"Forgot password?": "¿Olvidó su contraseña?",
+"Send Code": "Enviar código",
+"Sending…": "Enviando…",
+"Enter your code": "Ingrese su código",
+"Verify Code": "Verificar código",
+"Verifying…": "Verificando…",
+"Verify": "Verificar",
+"Signing in…": "Iniciando sesión…",
+"We sent a 6-digit code to": "Enviamos un código de 6 dígitos a",
+". Check your inbox.": ". Revise su bandeja de entrada.",
+"← Use a different email": "← Usar otro correo electrónico",
+"Please enter your email address.": "Ingrese su correo electrónico.",
+"Enter your email address first.": "Primero ingrese su correo electrónico.",
+"Please enter the 6-digit code.": "Ingrese el código de 6 dígitos.",
+"Please enter the code from your email.": "Ingrese el código que recibió por correo electrónico.",
+"Invalid code — try again.": "Código no válido. Inténtelo de nuevo.",
+"Please enter a valid email address.": "Ingrese un correo electrónico válido.",
+"Unexpected error:": "Error inesperado:",
+"Set Password": "Establecer contraseña",
+"Passwords do not match.": "Las contraseñas no coinciden.",
+"Password must be at least 6 characters.": "La contraseña debe tener al menos 6 caracteres.",
+"Your Firm": "Su firma",
+"Firm": "Firma",
+"Scope": "Alcance",
+"— All Clients —": "— Todos los clientes —",
+"Everyone": "Todos",
+"OK": "Aceptar",
+"Cancel": "Cancelar",
+"Close": "Cerrar",
+"Save": "Guardar",
+"Save Changes": "Guardar cambios",
+"Saving…": "Guardando…",
+"Saved": "Guardado",
+"Delete": "Eliminar",
+"Edit": "Editar",
+"View": "Ver",
+"Open": "Abrir",
+"Download": "Descargar",
+"Upload": "Subir",
+"Send": "Enviar",
+"Search": "Buscar",
+"Back": "Atrás",
+"Next": "Siguiente",
+"Previous": "Anterior",
+"Yes": "Sí",
+"No": "No",
+"All": "Todos",
+"None": "Ninguno",
+"Loading…": "Cargando…",
+"Done ✓": "Listo ✓",
+"Sent ✓": "Enviado ✓",
+"Adding…": "Agregando…",
+"Deleting…": "Eliminando…",
+"Creating…": "Creando…",
+"Uploading…": "Subiendo…",
+"Removed.": "Eliminado.",
+"Staff & Access": "Personal y accesos",
+"Checklist Templates": "Plantillas de lista de verificación",
+"Document Queue": "Cola de documentos",
+"Clients": "Clientes",
+"Chart of Accounts": "Catálogo de cuentas",
+"Journal Entries": "Asientos contables",
+"Expenses": "Gastos",
+"Income": "Ingresos",
+"Invoices": "Facturas",
+"Pulse": "Resumen rápido",
+"Main": "Principal",
+"Tasks": "Tareas",
+"Firm Work": "Trabajo de la firma",
+"Banking": "Bancos",
+"Services": "Servicios",
+"Products": "Productos",
+"Items & Services": "Artículos y servicios",
+"Receive Payments": "Recibir pagos",
+"Pay Bills": "Pagar facturas por pagar",
+"Enter Bills": "Registrar facturas por pagar",
+"Payroll & Tax": "Nómina e impuestos",
+"Personal taxes": "Impuestos personales",
+"Driver taxes (RouteWorth)": "Impuestos de conductor (RouteWorth)",
+"Mon": "lun",
+"Tue": "mar",
+"Wed": "mié",
+"Thu": "jue",
+"Fri": "vie",
+"Sat": "sáb",
+"Sun": "dom",
+"Today": "Hoy",
+"This month": "Este mes",
+"THIS MONTH": "ESTE MES",
+"Last month": "Mes pasado",
+"This quarter": "Este trimestre",
+"This year": "Este año",
+"Last year": "Año pasado",
+"All time": "Todo el tiempo",
+"Last 12 months": "Últimos 12 meses",
+"Pick dates…": "Elegir fechas…",
+"Period": "Período",
+"Previous month": "Mes anterior",
+"Next month": "Mes siguiente",
+"Monthly": "Mensual",
+"Yearly": "Anual",
+"Year to date": "En lo que va del año",
+"YEAR TO DATE": "EN LO QUE VA DEL AÑO",
+"year to date": "en lo que va del año",
+"Date": "Fecha",
+"Due": "Vence",
+"Due Date": "Fecha de vencimiento",
+"Bill date": "Fecha de la factura por pagar",
+"Invoice Date": "Fecha de la factura",
+"Invoice #": "N.º de factura",
+"Issued": "Emitida",
+"Description": "Descripción",
+"Amount": "Monto",
+"Amt": "Monto",
+"Qty": "Cant.",
+"Rate": "Tarifa",
+"Total": "Total",
+"Total:": "Total:",
+"Subtotal:": "Subtotal:",
+"Tax:": "Impuesto:",
+"Net": "Neto",
+"Status": "Estado",
+"Category": "Categoría",
+"Method": "Método",
+"Notes (optional)": "Notas (opcional)",
+"Notes / Terms": "Notas / Condiciones",
+"Phone": "Teléfono",
+"Address": "Dirección",
+"Street Address": "Dirección",
+"Suite / Unit (optional)": "Apartamento / Unidad (opcional)",
+"City": "Ciudad",
+"State": "Estado",
+"ZIP": "Código postal",
+"Company": "Empresa",
+"Contact Person": "Persona de contacto",
+"Company / Business Name *": "Nombre de la empresa / negocio *",
+"Customer / Bill To *": "Cliente / Facturar a *",
+"Customer": "Cliente",
+"Vendor": "Proveedor",
+"Merchant / Vendor": "Comercio / Proveedor",
+"Uncategorized": "Sin categoría",
+"All categories": "Todas las categorías",
+"All Expenses": "Todos los gastos",
+"All Invoices": "Todas las facturas",
+"All clients": "Todos los clientes",
+"All items": "Todos los artículos",
+"Plain expense": "Gasto simple",
+"Active": "Activo",
+"Inactive": "Inactivo",
+"Current": "Al corriente",
+"Former": "Anterior",
+"Drafts": "Borradores",
+"Paid": "Pagado",
+"Unpaid": "Sin pagar",
+"PAID": "PAGADA",
+"SENT": "ENVIADA",
+"PENDING REVIEW": "PENDIENTE DE REVISIÓN",
+"Pending": "Pendiente",
+"pending": "pendiente",
+"paid": "pagada",
+"sent": "enviada",
+"draft": "borrador",
+"overdue": "vencida",
+"Overdue": "Vencidas",
+"Outstanding": "Pendiente de cobro",
+"OUTSTANDING": "PENDIENTE DE COBRO",
+"Collected": "Cobrado",
+"COLLECTED": "COBRADO",
+"TOTAL INVOICED": "TOTAL FACTURADO",
+"Total Invoiced": "Total facturado",
+"Open Invoices": "Facturas abiertas",
+"Low stock": "Poco inventario",
+"Out of stock": "Agotado",
+"In and out": "Entradas y salidas",
+"Money in": "Dinero que entra",
+"Money out": "Dinero que sale",
+"Money in (income)": "Dinero que entra (ingresos)",
+"Money out (expenses)": "Dinero que sale (gastos)",
+"Money to collect": "Dinero por cobrar",
+"Owed to you": "Le deben",
+"To pay": "Por pagar",
+"Bills to pay": "Facturas por pagar",
+"Needs attention": "Requiere atención",
+"Nothing needs your attention right now.": "Nada requiere su atención por ahora.",
+"Next steps": "Próximos pasos",
+"Business snapshot": "Resumen del negocio",
+"Business overview": "Panorama del negocio",
+"Account balances": "Saldos de cuentas",
+"Cash and bank total:": "Total de efectivo y bancos:",
+"Top Categories (2026)": "Principales categorías (2026)",
+"Income and expenses": "Ingresos y gastos",
+"Income comparison": "Comparación de ingresos",
+"Expenses comparison": "Comparación de gastos",
+"Expenses by category": "Gastos por categoría",
+"Invoice summary": "Resumen de facturas",
+"Customers with a pending balance": "Clientes con saldo pendiente",
+"Overdue and coming up (next 14 days)": "Vencidas y próximas (siguientes 14 días)",
+"Paid, last 30 days": "Pagadas, últimos 30 días",
+"Recent invoices": "Facturas recientes",
+"Recent documents": "Documentos recientes",
+"View all invoices →": "Ver todas las facturas →",
+"View all returns →": "Ver todas las declaraciones →",
+"View all →": "Ver todo →",
+"Open in Sales": "Abrir en Ventas",
+"Open in Invoices": "Abrir en Facturas",
+"income minus expenses": "ingresos menos gastos",
+"awaiting payment": "en espera de pago",
+"not sent yet": "aún no enviada",
+"Deposited to": "Depositado en",
+"Deposits": "Depósitos",
+"Set deposit": "Establecer depósito",
+"Any deposit account": "Cualquier cuenta de depósito",
+"⏳ Not yet deposited": "⏳ Aún sin depositar",
+"🏦 Record deposit": "🏦 Registrar depósito",
+"Payment Method": "Método de pago",
+"Pay online": "Pagar en línea",
+"Mark Paid": "Marcar como pagada",
+"Mark paid": "Marcar como pagada",
+"Mark as Paid": "Marcar como pagada",
+"✅ Paid": "✅ Pagada",
+"✅ paid": "✅ pagada",
+"● paid": "● pagada",
+"● pending": "● pendiente",
+"⚠️ overdue": "⚠️ vencida",
+"📝 Draft": "📝 Borrador",
+"📝 draft": "📝 borrador",
+"📤 Sent": "📤 Enviada",
+"📤 sent": "📤 enviada",
+"📝 Estimates": "📝 Presupuestos",
+"Estimates": "Presupuestos",
+"⚡ Zelle": "⚡ Zelle",
+"💵 Cash": "💵 Efectivo",
+"Cash": "Efectivo",
+"📝 Check": "📝 Cheque",
+"Check": "Cheque",
+"💳 Credit Card": "💳 Tarjeta de crédito",
+"Credit Card": "Tarjeta de crédito",
+"🏦 Bank Transfer": "🏦 Transferencia bancaria",
+"Bank Transfer": "Transferencia bancaria",
+"🔁 Other": "🔁 Otro",
+"Other": "Otro",
+"+ Add Customer": "+ Agregar cliente",
+"+ Add Employee": "+ Agregar empleado",
+"+ Add Item": "+ Agregar artículo",
+"+ Add Location": "+ Agregar ubicación",
+"+ Add Vendor": "+ Agregar proveedor",
+"+ Add account": "+ Agregar cuenta",
+"+ Enter Bill": "+ Registrar factura por pagar",
+"+ Expense": "+ Gasto",
+"+ Income": "+ Ingreso",
+"+ Log Expense": "+ Registrar gasto",
+"+ New Invoice": "+ Nueva factura",
+"+ New Estimate": "+ Nuevo presupuesto",
+"Add Customer": "Agregar cliente",
+"Add Income": "Agregar ingreso",
+"Add Vendor": "Agregar proveedor",
+"Save Customer": "Guardar cliente",
+"Save Vendor": "Guardar proveedor",
+"Save Invoice": "Guardar factura",
+"💾 Save Invoice": "💾 Guardar factura",
+"Create Invoice": "Crear factura",
+"New Invoice": "Nueva factura",
+"Snap a Receipt": "Fotografiar un recibo",
+"📸 Snap a receipt": "📸 Fotografiar un recibo",
+"⬆ Import statement": "⬆ Importar estado de cuenta",
+"⬆ Upload Return": "⬆ Subir declaración",
+"⬆ Upload document": "⬆ Subir documento",
+"Upload document": "Subir documento",
+"⬇ Download spreadsheet": "⬇ Descargar hoja de cálculo",
+"Download PDF": "Descargar PDF",
+"Connect with Stripe": "Conectar con Stripe",
+"Let your customers pay invoices online": "Permita que sus clientes paguen las facturas en línea",
+"Connect your own Stripe account in a few minutes. Customers get a link, view the invoice and pay by card, and the money goes straight to you": "Conecte su propia cuenta de Stripe en pocos minutos. Sus clientes reciben un enlace, ven la factura y pagan con tarjeta, y el dinero va directo a usted",
+"All the money coming in and going out of your business.": "Todo el dinero que entra y sale de su negocio.",
+"A bill is an expense with a due date. “Mark paid” only updates this list; it does not post anything to the books.": "Una factura por pagar es un gasto con fecha de vencimiento. «Marcar como pagada» solo actualiza esta lista; no registra nada en los libros contables.",
+"Amounts come from your invoices marked Sent or Paid. This is a tracking tool, not a filed tax return.": "Los montos provienen de sus facturas marcadas como Enviadas o Pagadas. Esto es una herramienta de seguimiento, no una declaración de impuestos presentada.",
+"Click a row to open Sales (Invoices), where you can change an invoice or mark it paid.": "Haga clic en una fila para abrir Ventas (facturas), donde puede modificar una factura o marcarla como pagada.",
+"Bring in your bank statements and match each line to your records.": "Importe sus estados de cuenta bancarios y relacione cada línea con sus registros.",
+"The people and businesses you sell to. Pick one when you create an invoice.": "Las personas y negocios a quienes les vende. Elija uno al crear una factura.",
+"The people who work for your business. Your accountant uses this list for payroll and sets their pay.": "Las personas que trabajan en su negocio. Su contador usa esta lista para la nómina y establece su pago.",
+"The suppliers you buy from. Pick one when you log an expense.": "Los proveedores a quienes les compra. Elija uno al registrar un gasto.",
+"Your products and services. Pick them on an invoice and your stock updates on its own.": "Sus productos y servicios. Elíjalos en una factura y su inventario se actualiza solo.",
+"Sales tax and related taxes for each of your locations. Pick a location on an invoice and the tax is added for you.": "Impuesto sobre ventas e impuestos relacionados de cada una de sus ubicaciones. Elija una ubicación en una factura y el impuesto se agrega automáticamente.",
+"No customers yet. Add your first customer above.": "Aún no hay clientes. Agregue su primer cliente arriba.",
+"No employees yet. Add your first employee above.": "Aún no hay empleados. Agregue su primer empleado arriba.",
+"No income recorded yet.": "Aún no hay ingresos registrados.",
+"No items yet. Add your first product or service above.": "Aún no hay artículos. Agregue su primer producto o servicio arriba.",
+"No locations yet. Add each place where you collect sales tax (for example \"Miami store\"), with its rate. Then pick it on your invoices.": "Aún no hay ubicaciones. Agregue cada lugar donde cobra impuesto sobre ventas (por ejemplo, «Tienda de Miami»), con su tasa. Luego elíjalo en sus facturas.",
+"No vendors yet. Add your first vendor above.": "Aún no hay proveedores. Agregue su primer proveedor arriba.",
+"No messages yet. Send us a message below!": "Aún no hay mensajes. ¡Envíenos un mensaje abajo!",
+"No statement imported yet.": "Aún no se ha importado ningún estado de cuenta.",
+"Tax Rate (%)": "Tasa de impuesto (%)",
+"Line Items": "Conceptos",
+"— Choose a customer —": "— Elija un cliente —",
+"— Not specified —": "— No especificado —",
+"➕ Add a new customer…": "➕ Agregar un cliente nuevo…",
+"Payment terms, thank-you note, etc.": "Condiciones de pago, nota de agradecimiento, etc.",
+"Any notes about this customer": "Notas sobre este cliente",
+"Any notes about this vendor": "Notas sobre este proveedor",
+"New customer name": "Nombre del nuevo cliente",
+"e.g. Bella Vista Restaurant": "p. ej., Restaurante Bella Vista",
+"e.g. John Smith": "p. ej., Juan Pérez",
+"e.g. Office Depot": "p. ej., Office Depot",
+"email@example.com": "correo@ejemplo.com",
+"you@example.com": "usted@ejemplo.com",
+"🔍 Search customers…": "🔍 Buscar clientes…",
+"🔍 Search name or SKU…": "🔍 Buscar por nombre o código…",
+"🔍 Search name or job…": "🔍 Buscar por nombre o puesto…",
+"🔍 Search vendors…": "🔍 Buscar proveedores…",
+"🔍 Search…": "🔍 Buscar…",
+"Type a message to your accountant…": "Escriba un mensaje a su contador…",
+"Message us": "Escríbanos",
+"Questions? Message your preparer": "¿Preguntas? Escriba a su preparador",
+"We typically reply within one business day.": "Normalmente respondemos en un día hábil.",
+"You · Dec 25, 11:15 AM": "Usted · 25 dic, 11:15 a. m.",
+"Thanks": "Gracias",
+"Delete this expense?": "¿Eliminar este gasto?",
+"Delete this income entry?": "¿Eliminar este ingreso?",
+"Delete this invoice? This cannot be undone.": "¿Eliminar esta factura? Esto no se puede deshacer.",
+"Delete this expense? This cannot be undone.": "¿Eliminar este gasto? Esto no se puede deshacer.",
+"Remove this payment record?": "¿Quitar este registro de pago?",
+"Remove this stock entry?": "¿Quitar este movimiento de inventario?",
+"Expense deleted.": "Gasto eliminado.",
+"Item deleted": "Artículo eliminado",
+"Vendor deleted.": "Proveedor eliminado.",
+"Document published — client can now see it.": "Documento publicado: el cliente ya puede verlo.",
+"Photo taken, but it could not be attached. Please attach it in the form.": "Se tomó la foto, pero no se pudo adjuntar. Adjúntela en el formulario.",
+"✓ File attached": "✓ Archivo adjuntado",
+"✓ Invoice marked paid": "✓ Factura marcada como pagada",
+"Pay link copied. Paste it in an email or text to your customer.": "Enlace de pago copiado. Péguelo en un correo o mensaje de texto para su cliente.",
+"Opening Stripe…": "Abriendo Stripe…",
+"Opening secure payment…": "Abriendo pago seguro…",
+"Could not reach the payment service. Please try again.": "No se pudo conectar con el servicio de pagos. Inténtelo de nuevo.",
+"Allow pop-ups to download PDF": "Permita las ventanas emergentes para descargar el PDF",
+"Please allow pop-ups to print or save as PDF": "Permita las ventanas emergentes para imprimir o guardar como PDF",
+"Please allow pop-ups to print.": "Permita las ventanas emergentes para imprimir.",
+"Pop-up blocked. Please allow pop-ups for this site.": "Ventana emergente bloqueada. Permita las ventanas emergentes en este sitio.",
+"Excel file downloaded. Open it in Excel, or upload it to Google Drive to open in Google Sheets.": "Archivo de Excel descargado. Ábralo en Excel o súbalo a Google Drive para abrirlo en Hojas de cálculo de Google.",
+"Add at least one line item.": "Agregue al menos un concepto.",
+"Amount must be greater than 0.": "El monto debe ser mayor que 0.",
+"Choose a date.": "Elija una fecha.",
+"Choose the bank account.": "Elija la cuenta bancaria.",
+"Choose where the money went (Deposited to).": "Elija a dónde fue el dinero (Depositado en).",
+"Company / Business Name is required.": "El nombre de la empresa / negocio es obligatorio.",
+"Company / Customer Name is required.": "El nombre de la empresa / cliente es obligatorio.",
+"Could not load invoice": "No se pudo cargar la factura",
+"Could not load the invoice.": "No se pudo cargar la factura.",
+"Could not load contacts": "No se pudieron cargar los contactos",
+"Could not open file. Please try again.": "No se pudo abrir el archivo. Inténtelo de nuevo.",
+"Could not read that file.": "No se pudo leer ese archivo.",
+"Could not save:": "No se pudo guardar:",
+"Could not delete:": "No se pudo eliminar:",
+"Could not update:": "No se pudo actualizar:",
+"Could not mark paid:": "No se pudo marcar como pagada:",
+"Could not add the vendor:": "No se pudo agregar el proveedor:",
+"Could not sign:": "No se pudo firmar:",
+"Could not start the import:": "No se pudo iniciar la importación:",
+"Could not unmatch:": "No se pudo deshacer la relación:",
+"Could not match:": "No se pudo relacionar:",
+"Could not ignore:": "No se pudo ignorar:",
+"Date is required.": "La fecha es obligatoria.",
+"Delete failed:": "No se pudo eliminar:",
+"Description is required.": "La descripción es obligatoria.",
+"Email is required.": "El correo electrónico es obligatorio.",
+"Enter a valid amount.": "Ingrese un monto válido.",
+"Enter a valid tax year.": "Ingrese un año fiscal válido.",
+"Error:": "Error:",
+"Error saving:": "Error al guardar:",
+"Error deleting:": "Error al eliminar:",
+"Every line needs a description.": "Cada concepto necesita una descripción.",
+"Every line needs a quantity above zero.": "Cada concepto necesita una cantidad mayor que cero.",
+"Every service needs a description.": "Cada servicio necesita una descripción.",
+"Every service needs a quantity and a price above zero.": "Cada servicio necesita una cantidad y un precio mayores que cero.",
+"File is larger than 10 MB.": "El archivo pesa más de 10 MB.",
+"Full name is required.": "El nombre completo es obligatorio.",
+"Invoice date is required.": "La fecha de la factura es obligatoria.",
+"Merchant name is required.": "El nombre del comercio es obligatorio.",
+"Name is required.": "El nombre es obligatorio.",
+"Numbers cannot be negative.": "Los números no pueden ser negativos.",
+"PDF statements cannot be read yet. Please download the CSV version from your bank.": "Aún no se pueden leer los estados de cuenta en PDF. Descargue la versión CSV desde su banco.",
+"Please choose the date.": "Elija la fecha.",
+"Please choose where the money went.": "Elija a dónde fue el dinero.",
+"Please choose your filing status.": "Elija su estado civil para la declaración.",
+"Please enter a name.": "Ingrese un nombre.",
+"Please enter a valid price, or leave it empty.": "Ingrese un precio válido o déjelo vacío.",
+"Please enter the amount.": "Ingrese el monto.",
+"Please enter the statement period.": "Ingrese el período del estado de cuenta.",
+"Please enter who was paid.": "Indique a quién se le pagó.",
+"Please enter your full legal name.": "Ingrese su nombre legal completo.",
+"Please enter your mailing address.": "Ingrese su dirección postal.",
+"Please select a bank account.": "Seleccione una cuenta bancaria.",
+"Please tick the box to agree.": "Marque la casilla para aceptar.",
+"Please tick the box to confirm.": "Marque la casilla para confirmar.",
+"Please type a name for the item.": "Escriba un nombre para el artículo.",
+"Please type a name for this location.": "Escriba un nombre para esta ubicación.",
+"Please type a quantity.": "Escriba una cantidad.",
+"Please type the amount you paid.": "Escriba el monto que pagó.",
+"Please type your full name.": "Escriba su nombre completo.",
+"Receipt upload failed:": "Error al subir el recibo:",
+"Sales tax cannot be more than 100%.": "El impuesto sobre ventas no puede ser mayor que 100 %.",
+"Select at least one service.": "Seleccione al menos un servicio.",
+"Source / Customer is required.": "El origen / cliente es obligatorio.",
+"That email is already a staff member.": "Ese correo electrónico ya pertenece a un miembro del personal.",
+"That file is not a real PDF.": "Ese archivo no es un PDF válido.",
+"That file is too large (5 MB limit).": "Ese archivo es demasiado grande (límite de 5 MB).",
+"That file looks empty or is not a CSV.": "Ese archivo parece estar vacío o no es un CSV.",
+"That image could not be read.": "No se pudo leer esa imagen.",
+"That image is too large (over 8 MB).": "Esa imagen es demasiado grande (más de 8 MB).",
+"The total must be above zero.": "El total debe ser mayor que cero.",
+"Title is required.": "El título es obligatorio.",
+"Upload failed:": "Error al subir:",
+"Uploading receipt…": "Subiendo recibo…",
+"You do not have access to this file.": "No tiene acceso a este archivo.",
+"Please choose a PNG, JPG or WebP image.": "Elija una imagen PNG, JPG o WebP.",
+"Please select an entity type.": "Seleccione un tipo de entidad.",
+"Please select an industry.": "Seleccione una industria.",
+"Please enter the company name.": "Ingrese el nombre de la empresa.",
+"Letter signed. Thank you!": "Carta firmada. ¡Gracias!",
+"✓ Letter signed. Thank you!": "✓ Carta firmada. ¡Gracias!",
+"✓ Details confirmed. Thank you!": "✓ Datos confirmados. ¡Gracias!",
+"Filing status saved.": "Estado civil para la declaración guardado.",
+"Birth year must be 4 digits, like 2015.": "El año de nacimiento debe tener 4 dígitos, por ejemplo 2015.",
+"Each dependent needs a name.": "Cada dependiente necesita un nombre.",
+"0 of 3 done": "0 de 3 completados",
+"Here's your tax and account overview.": "Este es el resumen de sus impuestos y su cuenta.",
+"Your to-do list": "Su lista de tareas",
+"Documents we need from you": "Documentos que necesitamos de usted",
+"Document Checklist": "Lista de documentos",
+"Your documents": "Sus documentos",
+"Your tax return details": "Los datos de su declaración de impuestos",
+"Prior Year Returns": "Declaraciones de años anteriores",
+"📂 Prior Year Returns": "📂 Declaraciones de años anteriores",
+"Prior returns": "Declaraciones anteriores",
+"Upload copies of your previous tax returns so we have them on file.": "Suba copias de sus declaraciones de impuestos anteriores para que las tengamos en archivo.",
+"No prior year returns on file yet. Your preparer will upload them when available.": "Aún no hay declaraciones de años anteriores en archivo. Su preparador las subirá cuando estén disponibles.",
+"No prior year returns uploaded yet.": "Aún no se han subido declaraciones de años anteriores.",
+"No completed returns on file yet.": "Aún no hay declaraciones completadas en archivo.",
+"Old tax prep": "Preparación de impuestos anterior",
+"2025 Personal Income Tax": "Impuesto personal sobre la renta 2025",
+"Filed —": "Presentada —",
+"No active tax engagement": "No hay un contrato de servicios de impuestos activo",
+"Your tax preparer hasn't opened an engagement yet. We'll notify you when it's ready.": "Su preparador de impuestos aún no ha abierto un contrato de servicios. Le avisaremos cuando esté listo.",
+"Sign your engagement letter": "Firme su carta de contratación",
+"Review and sign your 2026 terms of engagement.": "Revise y firme sus condiciones de contratación 2026.",
+"Review and sign": "Revisar y firmar",
+"Tax Packages": "Paquetes de impuestos",
+"Packages received": "Paquetes recibidos",
+"Package sharing available": "Envío de paquetes disponible",
+"RouteWorth": "RouteWorth",
+"RouteWorth Packages": "Paquetes de RouteWorth",
+"RouteWorth app": "app RouteWorth",
+"RouteWorth setup →": "Configurar RouteWorth →",
+"Open RouteWorth ↗": "Abrir RouteWorth ↗",
+"RouteWorth — Gig Income & Mileage": "RouteWorth: ingresos de trabajos por encargo y millaje",
+"Connect the tools you use to share tax-ready information with your preparer.": "Conecte las herramientas que usa para compartir información lista para impuestos con su preparador.",
+"Share your RouteWorth tax package": "Comparta su paquete de impuestos de RouteWorth",
+"Share your driver tax package": "Comparta su paquete de impuestos de conductor",
+"How to share your RouteWorth tax package": "Cómo compartir su paquete de impuestos de RouteWorth",
+"Send Tax Package to Manrique & Associates": "Enviar el paquete de impuestos a Manrique & Associates",
+"Send your rideshare income, expenses, mileage, and receipts to Manrique & Associates for your tax return.": "Envíe a Manrique & Associates sus ingresos, gastos, millaje y recibos de transporte compartido para su declaración de impuestos.",
+"No packages received yet. Share your tax package from the RouteWorth app using the steps below.": "Aún no se han recibido paquetes. Comparta su paquete de impuestos desde la app RouteWorth con los pasos de abajo.",
+"Open RouteWorth, tap": "Abra RouteWorth, toque",
+", select the relevant tax year, then tap": ", elija el año fiscal correspondiente y luego toque",
+"Review and confirm the consent screen": "Revise y confirme la pantalla de consentimiento",
+"Select the relevant tax year": "Elija el año fiscal correspondiente",
+"and confirm.": "y confirme.",
+"Tap": "Toque",
+"on your phone": "en su teléfono",
+"Send W-2 reminder": "Enviar recordatorio de W-2",
+"Needs review": "Requiere revisión",
+"Reviewed": "Revisado",
+"Received": "Recibido",
+"Pay": "Pagar",
+"Paid (1)": "Pagadas (1)",
+"Unpaid (2)": "Sin pagar (2)",
+"Unpaid (3)": "Sin pagar (3)",
+"Overdue (1)": "Vencidas (1)",
+"All (4)": "Todas (4)",
+"Drafts (1)": "Borradores (1)",
+"Invoices from the firm": "Facturas de la firma",
+"Firm invoices": "Facturas de la firma",
+"Firm billing": "Facturación de la firma",
+"Invoice F-1 from the firm": "Factura F-1 de la firma",
+"Notes": "Notas",
+"Document": "Documento",
+"Message": "Mensaje",
+"Due dates · Bella Vista Bakery": "Fechas de vencimiento · Bella Vista Bakery",
+"Due in 7 days": "Vence en 7 días",
+"Dec 2026 · total $376.00": "dic 2026 · total $376.00",
+"Total owed:": "Total adeudado:",
+"Zelle": "Zelle",
+"Customers & Vendors": "Clientes y proveedores"
+};
+
+LF_ES["next to each item to attach your file. If you do not have it, tap \"I don't have this\". Please do not upload Social Security or bank account numbers by message; we will ask for them securely."] = "junto a cada elemento para adjuntar su archivo. Si no lo tiene, toque «No lo tengo». Por favor, no suba números de Seguro Social ni de cuentas bancarias por mensaje; se los pediremos de forma segura.";
+LF_ES["I don't have this"] = "No lo tengo";
+LF_ES["Open the"] = "Abra la";
+LF_ES["app on your phone"] = "app en su teléfono";
+LF_ES["All paid"] = "Todo pagado";
+LF_ES["Done task"] = "Tarea completada";
+
+LF_ES["Sales (invoice)"] = "Venta (factura)";
+LF_ES["this year"] = "este año";
+LF_ES["to"] = "a";
+LF_ES["(client)"] = "(cliente)";
+LF_ES["(amount owed)"] = "(monto adeudado)";
+LF_ES["Total"] = "Total";
+LF_ES["Connect your own Stripe account in a few minutes. Customers get a link, view the invoice and pay by card, and the money goes straight to you. Stripe charges its fee (currently about 2.9% + 30¢ per card payment) to your account."] = "Conecte su propia cuenta de Stripe en pocos minutos. Sus clientes reciben un enlace, ven la factura y pagan con tarjeta, y el dinero va directo a usted. Stripe cobra su comisión (actualmente alrededor de 2.9 % + 30¢ por pago con tarjeta) a su cuenta.";
+</script>
 <script>
 // ════════════════════════════════════════════════════════════
 //  CONFIG
@@ -841,6 +1406,181 @@ let STATE = {
   selectedClientId: null,
   currentScreen: 'dashboard'
 };
+
+// ════════════════════════════════════════════════════════════
+//  SPANISH (client portal only)
+// ════════════════════════════════════════════════════════════
+
+// ════════════════════════════════════════════════════════════
+//  SPANISH FOR THE CLIENT PORTAL  (EN / ES switch; staff screens stay English)
+//  How it works: when Spanish is on and the person is not firm staff, every piece of
+//  on-screen text is looked up in LF_ES (exact phrase) or LF_ES_RULES (numbers, dates).
+//  A phrase that is not found simply stays in English. Nothing typed by people (names,
+//  notes, messages) is changed unless it is exactly one of the phrases.
+// ════════════════════════════════════════════════════════════
+// Set LF_LIVE = true to show the EN / ES button to every client. While false, only a browser opened
+// with ?es=1 once (remembered on that browser) sees it, so the owner can review before it goes live.
+const LF_LIVE = false;
+try { if (/[?&]es=1\b/.test(location.search)) localStorage.setItem('lf_es_preview', '1'); if (LF_LIVE || localStorage.getItem('lf_es_preview') === '1') document.documentElement.classList.add('lf-show-lang'); } catch (_) { if (LF_LIVE) document.documentElement.classList.add('lf-show-lang'); }
+let LF_LANG = 'en';
+try { LF_LANG = localStorage.getItem('lf_lang') === 'es' ? 'es' : 'en'; } catch (_) {}
+const LF_MISSING = new Set();
+function lfActive() { return LF_LANG === 'es' && !STATE.isStaff && document.documentElement.classList.contains('lf-show-lang'); }
+const LF_MON = { Jan: 'ene', Feb: 'feb', Mar: 'mar', Apr: 'abr', May: 'may', Jun: 'jun', Jul: 'jul', Aug: 'ago', Sep: 'sep', Oct: 'oct', Nov: 'nov', Dec: 'dic' };
+const LF_MONL = { January: 'enero', February: 'febrero', March: 'marzo', April: 'abril', May: 'mayo', June: 'junio', July: 'julio', August: 'agosto', September: 'septiembre', October: 'octubre', November: 'noviembre', December: 'diciembre' };
+const LF_MONRX = 'Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec';
+const LF_MONLRX = 'January|February|March|April|May|June|July|August|September|October|November|December';
+const LF_PL = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+// Whole-phrase patterns (the whole text must match)
+const LF_ES_FULL = [
+  [/^Good (morning|afternoon|evening)(, .+)?$/, (m) => ({ morning: 'Buenos días', afternoon: 'Buenas tardes', evening: 'Buenas noches' })[m[1]] + (m[2] || '')],
+  [/^(\d+) (days?) late$/, (m) => LF_PL(+m[1], 'día de atraso', 'días de atraso')],
+  [/^(\d+) (days?) overdue$/, (m) => LF_PL(+m[1], 'día vencido', 'días vencidos')],
+  [/^(\d+) days? left$/, (m) => LF_PL(+m[1], 'día restante', 'días restantes')],
+  [/^(\d+) of (\d+) done$/, (m) => m[1] + ' de ' + m[2] + ' completados'],
+  [/^(\d+) of (\d+) items? done$/, (m) => m[1] + ' de ' + m[2] + ' elementos completados'],
+  [/^(\d+) of (\d+) items? gathered$/, (m) => m[1] + ' de ' + m[2] + ' elementos reunidos'],
+  [/^(\d+) (open invoice|unpaid bill|invoice|bill|file|customer|vendor|employee|item|task|message|document|return|package|firm invoice)s?( past due| not yet due| open| unpaid| overdue| to collect| to pay)?( \(\$[\d,.]+\))?$/, (m) => {
+    const n = +m[1], k = m[2], pl = n !== 1;
+    const N = { 'open invoice': ['factura abierta', 'facturas abiertas'], 'unpaid bill': ['factura sin pagar', 'facturas sin pagar'], invoice: ['factura', 'facturas'], bill: ['factura por pagar', 'facturas por pagar'], file: ['archivo', 'archivos'], customer: ['cliente', 'clientes'], vendor: ['proveedor', 'proveedores'], employee: ['empleado', 'empleados'], item: ['artículo', 'artículos'], task: ['tarea', 'tareas'], message: ['mensaje', 'mensajes'], document: ['documento', 'documentos'], return: ['declaración', 'declaraciones'], package: ['paquete', 'paquetes'], 'firm invoice': ['factura de la firma', 'facturas de la firma'] }[k];
+    const fem = ['invoice', 'bill', 'task', 'return', 'open invoice', 'unpaid bill', 'firm invoice'].includes(k);
+    const adj = (stem) => stem + (fem ? 'a' : 'o') + (pl ? 's' : '');
+    const T = { ' past due': ' ' + adj('vencid'), ' not yet due': ' ' + adj('aún no vencid'), ' open': ' ' + adj('abiert'), ' unpaid': ' sin pagar', ' overdue': ' ' + adj('vencid'), ' to collect': ' por cobrar', ' to pay': ' por pagar' }[m[3] || ''] || '';
+    return n + ' ' + N[pl ? 1 : 0] + (k === 'bill' && m[3] === ' to pay' ? '' : T) + (m[4] || '');
+  }],
+  [/^\(?(\d+) overdue\)?$/, (m) => (/^\(/.test(m[0]) ? '(' : '') + LF_PL(+m[1], 'vencida', 'vencidas') + (/^\(/.test(m[0]) ? ')' : '')],
+  [/^(\d+) overdue$/, (m) => LF_PL(+m[1], 'vencida', 'vencidas')],
+  [/^Due in (\d+) days?$/, (m) => 'Vence en ' + LF_PL(+m[1], 'día', 'días')],
+  [/^due in (\d+) days?$/, (m) => 'vence en ' + LF_PL(+m[1], 'día', 'días')],
+  [/^(Due|due) today$/, (m) => (m[1] === 'Due' ? 'Vence hoy' : 'vence hoy')],
+  [/^(\$[\d,.]+) due$/, (m) => m[1] + ' por pagar'],
+  [/^You · (.+)$/, (m) => 'Usted · ' + m[1].replace(/ AM$/, ' a. m.').replace(/ PM$/, ' p. m.').replace(new RegExp('^(' + LF_MONRX + ') (\\d{1,2})'), (x, a, d) => d + ' ' + LF_MON[a])],
+  [/^(.+) owes$/, (m) => m[1] + ' debe'],
+  [/^(\$[\d,.]+) outstanding$/, (m) => m[1] + ' pendiente de cobro'],
+  [/^vs (\$[\d,.]+)$/, (m) => 'vs ' + m[1]],
+  [/^(Income|Expenses|Invoices|Sales) (\d{4})$/, (m) => ({ Income: 'Ingresos', Expenses: 'Gastos', Invoices: 'Facturas', Sales: 'Ventas' })[m[1]] + ' ' + m[2]],
+  [/^Monthly, (\d{4})$/, (m) => 'Mensual, ' + m[1]],
+  [/^Income and expenses by month, (\d{4})$/, (m) => 'Ingresos y gastos por mes, ' + m[1]],
+  [/^Expenses comparison, (\d{4}) and (\d{4})$/, (m) => 'Comparación de gastos, ' + m[1] + ' y ' + m[2]],
+  [/^Income comparison, (\d{4}) and (\d{4})$/, (m) => 'Comparación de ingresos, ' + m[1] + ' y ' + m[2]],
+  [new RegExp('^(' + LF_MONRX + ')\\u2013(' + LF_MONRX + ') (\\d{4})$'), (m) => LF_MON[m[1]] + '–' + LF_MON[m[2]] + ' ' + m[3]],
+  [new RegExp('^(' + LF_MONRX + ') (\\d{4})$'), (m) => LF_MON[m[1]] + ' ' + m[2]],
+  [new RegExp('^(' + LF_MONRX + ')$'), (m) => LF_MON[m[1]][0].toUpperCase() + LF_MON[m[1]].slice(1)],
+  [/^Loading (.+?)…$/, (m) => 'Cargando ' + ({ bills: 'facturas por pagar', expenses: 'gastos', invoices: 'facturas', customers: 'clientes', vendors: 'proveedores', employees: 'empleados', items: 'artículos', transactions: 'transacciones', messages: 'mensajes', documents: 'documentos' }[m[1]] || m[1]) + '…'],
+  [/^Invoice (\S+) · (.+)$/, (m) => 'Factura ' + m[1] + ' · ' + m[2]],
+  [/^(Total|Subtotal|Tax|Net|Paid|Balance|Amount|Due)(:)? ?(\$.*)$/, (m) => ({ Total: 'Total', Subtotal: 'Subtotal', Tax: 'Impuesto', Net: 'Neto', Paid: 'Pagado', Balance: 'Saldo', Amount: 'Monto', Due: 'Vence' })[m[1]] + (m[2] || '') + ' ' + m[3]]
+];
+// Pieces inside longer text (applied in order, everywhere in the text)
+const LF_ES_INLINE = [
+  [new RegExp('\\b(' + LF_MONRX + ') (\\d{1,2}), (\\d{4})\\b', 'g'), (m, a, d, y) => d + ' ' + LF_MON[a] + ' ' + y],
+  [new RegExp('\\b(' + LF_MONLRX + ') (\\d{4})\\b', 'g'), (m, a, y) => LF_MONL[a] + ' de ' + y],
+  [new RegExp('\\b(' + LF_MONRX + ') (\\d{1,2})\\b', 'g'), (m, a, d) => d + ' ' + LF_MON[a]],
+  [new RegExp('\\b(' + LF_MONRX + ')(?= · )', 'g'), (m, a) => LF_MON[a]],
+  [new RegExp('\\b(' + LF_MONLRX + ')\\b', 'g'), (m, a) => LF_MONL[a]],
+  [/\bDue (?=\d)/g, () => 'Vence '],
+  [/\bdue in (\d+) days?\b/g, (m, n) => 'vence en ' + LF_PL(+n, 'día', 'días')],
+  [/\b(\d+) days? late\b/g, (m, n) => LF_PL(+n, 'día de atraso', 'días de atraso')],
+  [/\bDue (?=[A-Z][a-z]{2} )/g, () => 'Vence '],
+  [/ · Due /g, () => ' · Vence '],
+  [/\byear to date\b/g, () => 'en lo que va del año'],
+  [/\bas of /g, () => 'al ']
+];
+function lfTr(core) {
+  const d = (typeof LF_ES !== 'undefined') ? LF_ES : null;
+  if (d && Object.prototype.hasOwnProperty.call(d, core)) return d[core];
+  for (let i = 0; i < LF_ES_FULL.length; i++) { const m = core.match(LF_ES_FULL[i][0]); if (m) return LF_ES_FULL[i][1](m); }
+  let out = core, ch = false;
+  for (let i = 0; i < LF_ES_INLINE.length; i++) { const r = out.replace(LF_ES_INLINE[i][0], LF_ES_INLINE[i][1]); if (r !== out) { out = r; ch = true; } }
+  // phrase + trailing money or number:  "Due Dec 15, 2026 · 10 days late"
+  if (ch) { const parts = out.split(' · '); if (parts.length > 1) out = parts.map(p => { const t = (d && Object.prototype.hasOwnProperty.call(d, p)) ? d[p] : null; return t !== null ? t : p; }).join(' · '); return out; }
+  const parts = core.split(' · ');
+  if (parts.length > 1) { let any = false; const o = parts.map(p => { const t = lfTr(p); if (t !== null && t !== p) { any = true; return t; } return p; }); if (any) return o.join(' · '); }
+  const lead = core.match(/^([^A-Za-z0-9¿¡(]{1,6}\s+)(.+)$/u);
+  if (lead) { const t = lfTr(lead[2]); if (t !== null && t !== lead[2]) return lead[1] + t; }
+  const colon = core.match(/^(.{2,40}?): (.+)$/);
+  if (colon) { const t = lfTr(colon[1]); if (t !== null && t !== colon[1]) { const r2 = lfTr(colon[2]); return t + ': ' + (r2 !== null ? r2 : colon[2]); } }
+  return null;
+}
+function lfSkip(el) { return !el || (el.closest && el.closest('[data-notranslate],.notranslate,script,style,textarea,[contenteditable="true"],.lf-lang')); }
+function lfTrNode(n) {
+  const v = n.nodeValue; if (!v || !/[A-Za-z]/.test(v)) return;
+  if (n.__lft !== undefined && v === n.__lft) return;
+  if (lfSkip(n.parentElement)) return;
+  const m = v.match(/^(\s*)([\s\S]*?)(\s*)$/), core = m[2].replace(/\s+/g, ' ');
+  const t = lfTr(core);
+  if (t !== null && t !== core) { n.__lfo = v; n.__lft = m[1] + t + m[3]; n.nodeValue = n.__lft; }
+  else if (core.length > 1 && /[a-z]{2}/.test(core)) LF_MISSING.add(core);
+}
+const LF_ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+function lfTrAttr(el, a) {
+  const v = el.getAttribute && el.getAttribute(a); if (!v || !/[A-Za-z]/.test(v)) return;
+  if (el.__lfa && el.__lfa[a] && el.__lfa[a][1] === v) return;
+  if (el.closest && el.closest('[data-notranslate],.notranslate,script,style,.lf-lang')) return;
+  const core = v.trim().replace(/\s+/g, ' ');
+  const t = lfTr(core);
+  if (t !== null && t !== core) { (el.__lfa = el.__lfa || {})[a] = [v, t]; el.setAttribute(a, t); }
+  else if (core.length > 1 && /[a-z]{2}/.test(core)) LF_MISSING.add('@' + core);
+}
+function lfWalk(root) {
+  if (!root) return;
+  if (root.nodeType === 3) { lfTrNode(root); return; }
+  if (root.nodeType !== 1) return;
+  if (lfSkip(root)) return;
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let n = tw.currentNode;
+  const visit = (x) => { if (x.nodeType === 3) lfTrNode(x); else if (x.nodeType === 1 && x.hasAttributes()) LF_ATTRS.forEach(a => { if (x.hasAttribute(a)) lfTrAttr(x, a); }); };
+  visit(n);
+  while ((n = tw.nextNode())) visit(n);
+}
+function lfRestore(root) {
+  const tw = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let n = tw.currentNode;
+  const un = (x) => {
+    if (x.nodeType === 3 && x.__lfo !== undefined) { if (x.nodeValue === x.__lft) x.nodeValue = x.__lfo; x.__lfo = undefined; x.__lft = undefined; }
+    else if (x.nodeType === 1 && x.__lfa) { for (const a in x.__lfa) { if (x.getAttribute(a) === x.__lfa[a][1]) x.setAttribute(a, x.__lfa[a][0]); } x.__lfa = undefined; }
+  };
+  un(n); while ((n = tw.nextNode())) un(n);
+}
+let lfBusy = false;
+const lfObs = new MutationObserver((muts) => {
+  if (!lfActive() || lfBusy) return;
+  lfBusy = true;
+  try {
+    muts.forEach(m => {
+      if (m.type === 'characterData') lfTrNode(m.target);
+      else if (m.type === 'attributes') lfTrAttr(m.target, m.attributeName);
+      else m.addedNodes.forEach(x => lfWalk(x));
+    });
+  } finally { lfBusy = false; }
+});
+function lfMsg(s) { if (!lfActive() || typeof s !== 'string') return s; const t = lfTr(s.trim().replace(/\s+/g, ' ')); return t !== null ? t : s; }
+['alert', 'confirm', 'prompt'].forEach(k => { const o = window[k].bind(window); window[k] = function (msg, ...r) { return o(lfMsg(msg), ...r); }; });
+function lfRefresh() {
+  document.documentElement.lang = lfActive() ? 'es' : 'en';
+  lfBusy = true;
+  try { if (lfActive()) lfWalk(document.body); else lfRestore(document.body); } finally { lfBusy = false; }
+  document.querySelectorAll('.lf-lang button').forEach(b => { const on = b.dataset.l === (LF_LANG); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+}
+function lfSetLang(l, save) {
+  LF_LANG = l === 'es' ? 'es' : 'en';
+  try { localStorage.setItem('lf_lang', LF_LANG); } catch (_) {}
+  lfRefresh();
+  if (save !== false && STATE.user && !STATE.isStaff) { try { sb.auth.updateUser({ data: { lang: LF_LANG } }); } catch (_) {} }
+  try { if (STATE.user && !STATE.isStaff && typeof navigateTo === 'function' && STATE.currentScreen) navigateTo(STATE.currentScreen); } catch (_) {}
+}
+// Called after sign-in: a client's saved choice wins over this browser's.
+function lfAfterSignIn() {
+  try {
+    const saved = STATE.user && STATE.user.user_metadata && STATE.user.user_metadata.lang;
+    if (!STATE.isStaff && (saved === 'es' || saved === 'en')) { LF_LANG = saved; try { localStorage.setItem('lf_lang', saved); } catch (_) {} }
+  } catch (_) {}
+  lfRefresh();
+}
+(function lfStart() {
+  const go = () => { lfObs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: LF_ATTRS }); lfRefresh(); };
+  if (document.body) go(); else document.addEventListener('DOMContentLoaded', go);
+})();
+
 
 // ════════════════════════════════════════════════════════════
 //  PUBLIC INVOICE PAGE (a client's customer opens https://portal…/?pay=<private token>; no login)
@@ -1259,6 +1999,7 @@ async function onSignedIn(user) {
   STATE.staffRow = staffRow;
   STATE.isStaff = !!staffRow;
   STATE.isAdmin = staffRow?.role === 'admin';
+  try { lfAfterSignIn(); } catch (e) { console.warn('lang', e); }
 
   // MFA gate for staff accounts
   if (STATE.isStaff) {
