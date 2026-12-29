@@ -3004,7 +3004,9 @@ function buildStaffMenu() {
   const dash = $('nav-dashboard-btn'), clients = $('nav-clients-btn'), oldMsg = $('nav-messages-btn');
   const msg = mk('messages', '💬', 'Message Center', 'nav-s-messages');
   const badge = $('nav-messages-badge'); if (badge) msg.appendChild(badge);
-  main.append(dash, msg, mk('calendar', '📅', 'Calendar', 'nav-s-calendar'), mk('help', '📘', 'Help', 'nav-s-help'));
+  const chatBtn = mk('staffchat', '💭', 'Team Chat', 'nav-s-staffchat');
+  const chatBadge = document.createElement('span'); chatBadge.id = 'nav-staffchat-badge'; chatBadge.hidden = true; chatBadge.className = 'badge'; chatBadge.style.cssText = 'margin-left:auto;background:var(--red);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px'; chatBtn.appendChild(chatBadge);
+  main.append(dash, msg, chatBtn, mk('calendar', '📅', 'Calendar', 'nav-s-calendar'), mk('help', '📘', 'Help', 'nav-s-help'));
   $('nav-main-section').before(main);
 
   // 2) Selected client
@@ -3343,6 +3345,9 @@ function renderScreen(screen) {
     case 'calendar':
       renderCalendar(container);
       break;
+    case 'staffchat':
+      renderStaffChat(container);
+      break;
     default:
       container.innerHTML = '<div class="loading-block">Screen not found.</div>';
   }
@@ -3570,6 +3575,8 @@ async function refreshNotificationBadges() {
       .eq('sender_role', 'client').eq('read_by_staff', false);
     const badge = document.getElementById('nav-messages-badge');
     if (badge) { badge.textContent = msgCount || ''; badge.hidden = !msgCount; }
+
+    try { const { data: cu } = await sb.rpc('staff_chat_unread'); const tot = (cu || []).reduce((a, r) => a + Number(r.n || 0), 0); const cb = document.getElementById('nav-staffchat-badge'); if (cb) { cb.textContent = tot || ''; cb.hidden = !tot; } } catch (_) {}
 
     // Unread documents (not yet reviewed)
     const { count: docCount } = await sb.from('client_documents')
@@ -14432,6 +14439,107 @@ function showStaffTab(tab) {
   });
 }
 
+
+// ════════════════════════════════════════════════════════════
+//  TEAM CHAT (staff only): one Team channel + direct messages between two staff. Clients never see it.
+//  Tables staff_messages / staff_chat_reads (migration 0065). Refreshes every 15 seconds while the screen is open.
+// ════════════════════════════════════════════════════════════
+async function renderStaffChat(container) {
+  if (!STATE.isStaff || !STATE.staffRow) { container.innerHTML = '<div class="loading-block">Team Chat is for staff only.</div>'; return; }
+  if (!window._sc) window._sc = { thread: 'team', staff: [], msgs: [], unread: {} };
+  container.innerHTML = pageShell('Team Chat', 'Only the people on your team can see this. Clients never do.', '', '<div id="sc-wrap"><span class="spinner"></span></div>');
+  let r = await sb.from('firm_staff').select('id,email,full_name,job_title').order('full_name');
+  window._sc.staff = (r.data || []).filter(x => x.id !== STATE.staffRow.id);
+  await scLoad(true);
+  if (window._scTimer) clearInterval(window._scTimer);
+  window._scTimer = setInterval(() => {
+    if (STATE.currentScreen !== 'staffchat' || !document.getElementById('sc-wrap')) { clearInterval(window._scTimer); window._scTimer = null; return; }
+    scLoad(false);
+  }, 15000);
+}
+async function scLoad(full) {
+  const c = window._sc; if (!c) return;
+  const [m, u] = await Promise.all([
+    sb.from('staff_messages').select('id,sender_id,recipient_id,body,created_at').order('created_at', { ascending: false }).limit(500),
+    sb.rpc('staff_chat_unread')
+  ]);
+  c.msgs = (m.data || []).slice().reverse();
+  c.unread = {}; (u.data || []).forEach(x => { c.unread[x.thread] = Number(x.n || 0); });
+  scDraw(full);
+  scMarkRead();
+}
+function scThreadMsgs() {
+  const c = window._sc, me = STATE.staffRow.id;
+  if (c.thread === 'team') return c.msgs.filter(x => !x.recipient_id);
+  return c.msgs.filter(x => x.recipient_id && ((x.sender_id === me && x.recipient_id === c.thread) || (x.sender_id === c.thread && x.recipient_id === me)));
+}
+async function scMarkRead() {
+  const c = window._sc; if (!c || !c.unread[c.thread]) return;
+  const { error } = await sb.from('staff_chat_reads').upsert({ staff_id: STATE.staffRow.id, thread: c.thread, last_read_at: new Date().toISOString() }, { onConflict: 'staff_id,thread' });
+  if (error) return;
+  delete c.unread[c.thread]; scDrawTabs();
+  const tot = Object.values(c.unread).reduce((a, b) => a + b, 0), cb = document.getElementById('nav-staffchat-badge');
+  if (cb) { cb.textContent = tot || ''; cb.hidden = !tot; }
+}
+function scTime(iso) {
+  const d = new Date(iso), n = new Date();
+  const t = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === n.toDateString() ? t : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + t;
+}
+function scDrawTabs() {
+  const c = window._sc, el = document.getElementById('sc-tabs'); if (!el) return;
+  const tab = (key, label, sub) => `<button type="button" class="tk-chip${c.thread === key ? ' active' : ''}" style="position:relative" onclick="scPick('${key}')" title="${esc(sub || '')}">${esc(label)}${c.unread[key] ? ` <span style="background:var(--red);color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:4px">${c.unread[key]}</span>` : ''}</button>`;
+  el.innerHTML = tab('team', '👥 Team', 'Everyone on staff') + c.staff.map(s => tab(s.id, staffDisplayName(s), s.job_title)).join('');
+}
+function scDraw(full) {
+  const wrap = document.getElementById('sc-wrap'); if (!wrap) return;
+  const c = window._sc, me = STATE.staffRow.id;
+  const names = {}; c.staff.forEach(s => { names[s.id] = staffDisplayName(s); }); names[me] = 'You';
+  const other = c.thread === 'team' ? null : c.staff.find(s => s.id === c.thread);
+  const msgs = scThreadMsgs();
+  const html = msgs.length ? msgs.map(x => {
+    const mine = x.sender_id === me;
+    return `<div style="display:flex;justify-content:${mine ? 'flex-end' : 'flex-start'};margin:6px 0"><div style="max-width:78%;min-width:0;background:${mine ? 'var(--navy,#16324f)' : 'var(--surface)'};color:${mine ? '#fff' : 'var(--text)'};border:1px solid ${mine ? 'transparent' : 'var(--border)'};border-radius:12px;padding:8px 12px">
+      <div style="font-size:11px;opacity:.75;margin-bottom:2px">${mine ? 'You' : esc(names[x.sender_id] || 'Former staff')} · ${esc(scTime(x.created_at))}${mine ? ` · <a href="#" style="color:inherit" onclick="scDelete('${esc(x.id)}');return false">Delete</a>` : ''}</div>
+      <div style="white-space:pre-wrap;word-break:break-word;font-size:14px">${esc(x.body)}</div></div></div>`;
+  }).join('') : `<div style="color:var(--muted);text-align:center;padding:40px 10px;font-size:13px">${c.thread === 'team' ? 'No messages yet. Say hello to the team. 👋' : 'No messages with ' + esc(other ? staffDisplayName(other) : 'this person') + ' yet. This is a private chat between the two of you.'}</div>`;
+  if (full || !document.getElementById('sc-msgs')) {
+    wrap.innerHTML = `<div id="sc-tabs" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px"></div>
+      <div class="card" style="padding:0;overflow:hidden">
+        <div id="sc-head" style="padding:10px 14px;border-bottom:1px solid var(--border);font-size:13px;color:var(--muted)"></div>
+        <div id="sc-msgs" style="height:min(55vh,460px);overflow-y:auto;padding:8px 14px"></div>
+        <div style="display:flex;gap:8px;padding:10px;border-top:1px solid var(--border);align-items:flex-end">
+          <textarea id="sc-input" rows="2" maxlength="4000" placeholder="Write a message… (Enter sends, Shift+Enter for a new line)" style="flex:1;min-width:0;padding:9px 11px;border-radius:9px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;resize:vertical;box-sizing:border-box"></textarea>
+          <button class="btn btn-primary" id="sc-send" onclick="scSend()">Send</button></div></div>`;
+    const ta = document.getElementById('sc-input');
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); scSend(); } });
+  }
+  scDrawTabs();
+  const head = document.getElementById('sc-head');
+  if (head) head.textContent = c.thread === 'team' ? 'Team — everyone on staff can read this' : 'Private chat with ' + (other ? staffDisplayName(other) : 'this person') + ' — only the two of you can read this';
+  const box = document.getElementById('sc-msgs');
+  if (box && box.dataset.sig !== html) {
+    const atBottom = full || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.innerHTML = html; box.dataset.sig = html;
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+}
+window.scPick = function (key) { window._sc.thread = key; const b = document.getElementById('sc-msgs'); if (b) delete b.dataset.sig; scDraw(true); scMarkRead(); setTimeout(() => document.getElementById('sc-input')?.focus(), 30); };
+window.scSend = async function () {
+  const ta = document.getElementById('sc-input'), btn = document.getElementById('sc-send'); if (!ta) return;
+  const body = ta.value.trim(); if (!body) return;
+  const c = window._sc; btn.disabled = true;
+  const { error } = await sb.from('staff_messages').insert({ sender_id: STATE.staffRow.id, recipient_id: c.thread === 'team' ? null : c.thread, body });
+  btn.disabled = false;
+  if (error) { showToast('Could not send: ' + error.message, 'red'); return; }
+  ta.value = ''; await scLoad(true); ta.focus();
+};
+window.scDelete = async function (id) {
+  if (!confirm('Delete this message for everyone?')) return;
+  const { error } = await sb.from('staff_messages').delete().eq('id', id);
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  scLoad(false);
+};
 
 // ════════════════════════════════════════════════════════════
 //  STAFF PROFILE (name, phone, job title) + TEAM NOTES (private, staff only)
