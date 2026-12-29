@@ -542,6 +542,23 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   .inv-item-row{grid-template-columns:minmax(0,1fr) 52px 80px 22px !important}
 }
 .lf-lang{display:none;border:1px solid #cdd5df;border-radius:8px;overflow:hidden;margin-right:8px;flex:none}.lf-show-lang .lf-lang{display:inline-flex}.lf-lang button{border:0;background:#fff;color:#6b7a8f;font-size:12px;font-weight:700;padding:5px 10px;cursor:pointer}.lf-lang button.on{background:#0b1b3f;color:#fff}
+/* ── Help guides ── */
+.help-body { max-width: 820px; font-size: 15px; line-height: 1.6; }
+.help-body h2 { font-size: 20px; margin: 34px 0 10px; scroll-margin-top: 70px; }
+.help-body h3 { font-size: 16px; margin: 24px 0 8px; }
+.help-body p { margin: 0 0 12px; }
+.help-body ol, .help-body ul { margin: 0 0 14px; padding-left: 24px; }
+.help-body ol { list-style: decimal; } .help-body ul { list-style: disc; }
+.help-body li { margin-bottom: 6px; } .help-body li ul { margin: 6px 0 0; }
+.help-img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 10px; margin: 6px 0 18px; }
+.help-table { overflow-x: auto; margin: 0 0 16px; }
+.help-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.help-table th, .help-table td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+.help-toc { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: 10px; }
+.help-toc button { background: none; border: 0; padding: 5px 0; color: var(--green); font: inherit; text-align: left; cursor: pointer; }
+.help-toc button:hover { text-decoration: underline; }
+.help-file pre { overflow-x: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 13px; margin: 0 0 10px; }
+.help-file .btn { display: inline-block; text-decoration: none; }
 </style>
 </head>
 <body>
@@ -665,6 +682,7 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
         <button class="nav-item" data-screen="biztaxes"><span class="icon">🧮</span> Taxes</button>
         <button class="nav-item" data-screen="messages" id="nav-biz-messages-btn"><span class="icon">💬</span> Message Center</button>
         <button class="nav-item" data-screen="tax" id="nav-biz-incometax-btn"><span class="icon">🏛</span> Income Tax</button>
+        <button class="nav-item" data-screen="help" id="nav-biz-help-btn"><span class="icon">📘</span> Help</button>
       </div>
 
       <div class="nav-section" id="nav-main-section">
@@ -726,6 +744,9 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
         </button>
         <button class="nav-item" data-screen="cp-integrations" id="nav-cp-integrations-btn" hidden>
           <span class="icon">🔗</span> Integrations
+        </button>
+        <button class="nav-item" data-screen="help" id="nav-cp-help-btn" hidden>
+          <span class="icon">📘</span> Help
         </button>
       </div>
 
@@ -2875,6 +2896,8 @@ function showApp() {
     // Individual client portal nav
     const cpHomeBtn = document.getElementById('nav-cp-home-btn');
     const cpTaxBtn = document.getElementById('nav-cp-incometax-btn');
+    const cpHelpBtn = document.getElementById('nav-cp-help-btn');
+    if (cpHelpBtn) cpHelpBtn.hidden = STATE.isStaff || STATE.isMember || isBusiness;
     const cpIntBtn = document.getElementById('nav-cp-integrations-btn');
     if (!isBusiness) {
       // Hide generic Dashboard nav, show individual nav
@@ -2963,7 +2986,7 @@ function buildStaffMenu() {
   const dash = $('nav-dashboard-btn'), clients = $('nav-clients-btn'), oldMsg = $('nav-messages-btn');
   const msg = mk('messages', '💬', 'Message Center', 'nav-s-messages');
   const badge = $('nav-messages-badge'); if (badge) msg.appendChild(badge);
-  main.append(dash, msg, mk('calendar', '📅', 'Calendar', 'nav-s-calendar'));
+  main.append(dash, msg, mk('calendar', '📅', 'Calendar', 'nav-s-calendar'), mk('help', '📘', 'Help', 'nav-s-help'));
   $('nav-main-section').before(main);
 
   // 2) Selected client
@@ -3005,6 +3028,77 @@ function buildStaffMenu() {
   const fProf = mk('firmprofile', '🏢', 'Firm Profile', 'nav-s-firm-profile'), fSvc = mk('firmservices', '🧰', 'Services (Firm)', 'nav-s-firm-services'), fExp = mk('firmexpenses', '💸', 'Expenses (Firm)', 'nav-s-firm-expenses'), fVen = mk('firmvendors', '🏪', 'Vendors (Firm)', 'nav-s-firm-vendors');
   setLabel(clients, '👥', 'Clients');
   [fProf, $('nav-staff-btn'), $('nav-checklist-btn'), adminInv, fSvc, fExp, fVen, clients].forEach(n => firm.appendChild(n));
+}
+// ════════════════════════════════════════════════════════════
+//  HELP — the guides live in the repo folder help/ (one .md file per guide and language, pictures as .webp).
+//  Staff get staff-en, individual clients individual-en/es, business clients business-en/es.
+//  To change a guide, edit its .md file; no change is needed here. This repo is public: no private details in guides.
+// ════════════════════════════════════════════════════════════
+const HELP_BASE = 'https://raw.githubusercontent.com/gio757320/LedgerFlow/main/help/';
+function helpInline(t) {
+  return esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+}
+// Small Markdown reader for our own guides: headings, paragraphs, lists, tables, pictures and one csv file
+function helpHtml(md) {
+  const out = [], toc = []; const lines = md.split(/\r?\n/); let i = 0;
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => helpInline(c.trim()));
+  while (i < lines.length) {
+    const l = lines[i]; let m;
+    if (!l.trim()) { i++; continue; }
+    if ((m = l.match(/^(#{1,3}) (.*)/))) {
+      const n = m[1].length; i++;
+      if (n === 1) continue; // the page header shows the title
+      if (n === 2) { const id = 'help-' + toc.length; toc.push([id, helpInline(m[2])]); out.push(`<h2 id="${id}">${helpInline(m[2])}</h2>`); }
+      else out.push(`<h3>${helpInline(m[2])}</h3>`);
+      continue;
+    }
+    if ((m = l.match(/^!\[(.*)\]\(([\w-]+\.webp)\)$/))) {
+      out.push(`<a href="${HELP_BASE + m[2]}" target="_blank" rel="noopener"><img class="help-img" loading="lazy" src="${HELP_BASE + m[2]}" alt="${esc(m[1])}"></a>`); i++; continue;
+    }
+    if (l.startsWith('```')) {
+      const body = []; i++; while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++]); i++;
+      out.push(`<div class="help-file"><pre>${esc(body.join('\n'))}</pre><a class="btn btn-secondary" download="practice-statement.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(body.join('\n') + '\n')}">⬇ Download</a></div>`); continue;
+    }
+    if (l.startsWith('|')) {
+      const rows = []; while (i < lines.length && lines[i].startsWith('|')) rows.push(lines[i++]);
+      out.push(`<div class="help-table"><table><thead><tr>${cells(rows[0]).map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(2).map(r => `<tr>${cells(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`); continue;
+    }
+    if (/^(\d+\.|-) /.test(l)) {
+      const tag = l.startsWith('-') ? 'ul' : 'ol', items = [];
+      while (i < lines.length && /^(\d+\.|-) |^\s+- /.test(lines[i])) {
+        const sub = lines[i].match(/^\s+- (.*)/);
+        if (sub) items[items.length - 1].sub.push(helpInline(sub[1])); else items.push({ t: helpInline(lines[i].replace(/^(\d+\.|-) /, '')), sub: [] });
+        i++;
+      }
+      out.push(`<${tag}>${items.map(x => `<li>${x.t}${x.sub.length ? `<ul>${x.sub.map(z => `<li>${z}</li>`).join('')}</ul>` : ''}</li>`).join('')}</${tag}>`); continue;
+    }
+    out.push(`<p>${helpInline(l)}</p>`); i++;
+  }
+  return { html: out.join(''), toc, title: (md.match(/^# (.*)/m) || [, 'Help'])[1] };
+}
+async function renderHelp(container) {
+  const kind = STATE.isStaff ? 'staff' : ((STATE.clientRow?.client_type || 'personal') === 'business' ? 'business' : 'individual');
+  let lang = 'en';
+  if (kind !== 'staff') { try { lang = localStorage.getItem('lf_help_lang') || (lfActive() ? 'es' : 'en'); } catch (_) {} }
+  const es = lang === 'es';
+  const langBtns = kind === 'staff' ? '' : `<div data-notranslate style="display:flex;gap:6px">${[['en', 'English'], ['es', 'Español']].map(([k, n]) => `<button class="btn" style="${k === lang ? 'background:var(--green);color:#fff;border:1.5px solid var(--green)' : 'background:var(--surface);color:var(--text);border:1.5px solid var(--border)'}" data-help-lang="${k}" aria-pressed="${k === lang}">${n}</button>`).join('')}</div>`;
+  const draw = (title, body) => {
+    container.innerHTML = pageShell(title, '', langBtns, `<div class="card" data-notranslate><div class="card-body help-body">${body}</div></div>`);
+    container.querySelector('.page-title')?.setAttribute('data-notranslate', '');
+    container.querySelectorAll('[data-help-lang]').forEach(b => b.addEventListener('click', () => { try { localStorage.setItem('lf_help_lang', b.dataset.helpLang); } catch (_) {} renderHelp(container); }));
+    container.querySelectorAll('[data-help-go]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.helpGo)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
+  };
+  draw(es ? 'Ayuda' : 'Help', `<p>${es ? 'Cargando…' : 'Loading…'}</p>`);
+  try {
+    const res = await fetch(`${HELP_BASE}${kind}-${lang}.md`);
+    if (!res.ok) throw new Error(res.status);
+    const g = helpHtml(await res.text());
+    if (STATE.currentScreen !== 'help') return;
+    draw(g.title, `<nav class="help-toc"><strong>${es ? 'En esta página' : 'On this page'}</strong>${g.toc.map(([id, t]) => `<button type="button" data-help-go="${id}">${t}</button>`).join('')}</nav>${g.html}`);
+  } catch (e) {
+    if (STATE.currentScreen !== 'help') return;
+    draw(es ? 'Ayuda' : 'Help', `<p>${es ? 'No se pudo abrir la guía. Revise su conexión e intente de nuevo, o llámenos al 786-461-5931.' : 'The guide could not be opened. Check your connection and try again, or call us at 786-461-5931.'}</p>`);
+  }
 }
 function renderFirmPlaceholder(container, title, text) {
   container.innerHTML = pageShell(title, 'Firm\'s own accounting', '', `<div class="card"><div class="card-body" style="text-align:center;padding:40px 20px"><div style="font-size:34px">🏢</div><div style="font-weight:700;font-size:16px;margin:8px 0 4px">Coming soon</div><div style="font-size:13px;color:var(--muted);max-width:460px;margin:0 auto">${text}</div></div></div>`);
@@ -3165,6 +3259,9 @@ function renderScreen(screen) {
       break;
     case 'cp-incometax':
       renderClientIncomeTax(container);
+      break;
+    case 'help':
+      renderHelp(container);
       break;
     case 'cp-integrations':
       renderClientIntegrations(container);
