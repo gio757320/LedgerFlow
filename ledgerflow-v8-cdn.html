@@ -543,6 +543,10 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
 }
 .lf-lang{display:none;border:1px solid #cdd5df;border-radius:8px;overflow:hidden;margin-right:8px;flex:none}.lf-show-lang .lf-lang{display:inline-flex}.lf-lang button{border:0;background:#fff;color:#6b7a8f;font-size:12px;font-weight:700;padding:5px 10px;cursor:pointer}.lf-lang button.on{background:#0b1b3f;color:#fff}
 /* ── Help guides ── */
+html.help-tab #sidenav, html.help-tab #topbar, html.help-tab #client-portal-sticky-hdr { display: none !important; }
+html.help-tab #app-shell:not([hidden]) { display: flex !important; flex-direction: column; }
+html.help-tab #shell { display: flex !important; }
+html.help-tab .page-header, html.help-tab #screen-container .card { max-width: 900px; margin-left: auto; margin-right: auto; }
 .help-body { max-width: 820px; font-size: 15px; line-height: 1.6; }
 .help-body h2 { font-size: 20px; margin: 34px 0 10px; scroll-margin-top: 70px; }
 .help-body h3 { font-size: 16px; margin: 24px 0 8px; }
@@ -1918,6 +1922,9 @@ LF_ES["Connect your own Stripe account in a few minutes. Customers get a link, v
 const SUPA_URL = 'https://ssflitvilylhdeuabfyu.supabase.co';
 const SUPA_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNzZmxpdHZpbHlsaGRldWFiZnl1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM3NTYwNzAsImV4cCI6MjEwOTMzMjA3MH0.yTdW1VYQWJyyk0V8LtP5A8W2IVLZDAbxML61VvyU364';
 // A password-reset link must show the 'Set New Password' form, not the two-factor screen.
+// Help opens in its own browser tab (/?help=1): only the guide shows there, without the menu
+const HELP_TAB = new URLSearchParams(location.search).get('help') === '1';
+if (HELP_TAB) document.documentElement.classList.add('help-tab');
 window._pwRecovery = /type=recovery/.test(location.hash + location.search);
 const sb = supabase.createClient(SUPA_URL, SUPA_ANON);
 
@@ -2378,6 +2385,7 @@ async function renderPublicInvoice(token) {
   document.getElementById('sidenav').addEventListener('click', e => {
     const btn = e.target.closest('[data-screen]');
     if (!btn) return;
+    if (btn.dataset.screen === 'help') { openHelpTab(); return; }
     navigateTo(btn.dataset.screen);
   });
 
@@ -2948,6 +2956,7 @@ function showApp() {
       if (btn && (!needsClient.includes(saved) || STATE.selectedClientId)) landing = saved;
     } catch (_) {}
   }
+  if (HELP_TAB && !STATE.isMember) landing = 'help';
   navigateTo(landing);
 
   // Start notification badge polling (every 60 seconds)
@@ -3035,6 +3044,8 @@ function buildStaffMenu() {
 //  To change a guide, edit its .md file; no change is needed here. This repo is public: no private details in guides.
 // ════════════════════════════════════════════════════════════
 const HELP_BASE = 'https://raw.githubusercontent.com/gio757320/LedgerFlow/main/help/';
+// Picture sizes, so the page keeps their space before they load and the 'On this page' links land in the right place
+const HELP_SIZES = { 'c1-sign-in.webp': [1400, 879], 'c2-code.webp': [1400, 1019], 'c3-tax-home.webp': [1400, 896], 'c4-documents.webp': [1400, 1109], 'c5-business-home.webp': [1400, 1134], 'c6-bills.webp': [1400, 658], 'c7-invoices.webp': [1400, 784], 'm00-dashboard.webp': [1400, 712], 'm01-sign-in.webp': [1400, 1057], 'm02-clients.webp': [1400, 1021], 'm03-new-client.webp': [1400, 1338], 'm04-services.webp': [1400, 1338], 'm05-test-client.webp': [1400, 1338], 'm06-bank.webp': [1400, 736], 'm07-invoice.webp': [1400, 1138], 'm08-paid.webp': [1400, 783], 'm09-deposited-to.webp': [1400, 514], 'm10-expense.webp': [1400, 1338], 'm11-import-button.webp': [1400, 500], 'm12-import.webp': [1400, 879], 'm13-match.webp': [1400, 818], 'm14-reconcile.webp': [1400, 783], 'm15-profit-loss.webp': [1400, 632], 'm16-clean-up.webp': [1400, 545] };
 function helpInline(t) {
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 }
@@ -3053,7 +3064,7 @@ function helpHtml(md) {
       continue;
     }
     if ((m = l.match(/^!\[(.*)\]\(([\w-]+\.webp)\)$/))) {
-      out.push(`<a href="${HELP_BASE + m[2]}" target="_blank" rel="noopener"><img class="help-img" loading="lazy" src="${HELP_BASE + m[2]}" alt="${esc(m[1])}"></a>`); i++; continue;
+      out.push(`<a href="${HELP_BASE + m[2]}" target="_blank" rel="noopener"><img class="help-img" loading="lazy" ${HELP_SIZES[m[2]] ? `width="${HELP_SIZES[m[2]][0]}" height="${HELP_SIZES[m[2]][1]}"` : ''} src="${HELP_BASE + m[2]}" alt="${esc(m[1])}"></a>`); i++; continue;
     }
     if (l.startsWith('```')) {
       const body = []; i++; while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++]); i++;
@@ -3076,6 +3087,11 @@ function helpHtml(md) {
   }
   return { html: out.join(''), toc, title: (md.match(/^# (.*)/m) || [, 'Help'])[1] };
 }
+function openHelpTab() {
+  // The same tab is reused if Help is already open; if the browser blocks new tabs, show it here instead
+  const w = window.open('/?help=1', 'lf-help');
+  if (w) { try { w.focus(); } catch (_) {} } else navigateTo('help');
+}
 async function renderHelp(container) {
   const kind = STATE.isStaff ? 'staff' : ((STATE.clientRow?.client_type || 'personal') === 'business' ? 'business' : 'individual');
   let lang = 'en';
@@ -3086,7 +3102,7 @@ async function renderHelp(container) {
     container.innerHTML = pageShell(title, '', langBtns, `<div class="card" data-notranslate><div class="card-body help-body">${body}</div></div>`);
     container.querySelector('.page-title')?.setAttribute('data-notranslate', '');
     container.querySelectorAll('[data-help-lang]').forEach(b => b.addEventListener('click', () => { try { localStorage.setItem('lf_help_lang', b.dataset.helpLang); } catch (_) {} renderHelp(container); }));
-    container.querySelectorAll('[data-help-go]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.helpGo)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
+    container.querySelectorAll('[data-help-go]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.helpGo)?.scrollIntoView({ block: 'start' })));
   };
   draw(es ? 'Ayuda' : 'Help', `<p>${es ? 'Cargando…' : 'Loading…'}</p>`);
   try {
@@ -3094,6 +3110,7 @@ async function renderHelp(container) {
     if (!res.ok) throw new Error(res.status);
     const g = helpHtml(await res.text());
     if (STATE.currentScreen !== 'help') return;
+    if (HELP_TAB) document.title = g.title;
     draw(g.title, `<nav class="help-toc"><strong>${es ? 'En esta página' : 'On this page'}</strong>${g.toc.map(([id, t]) => `<button type="button" data-help-go="${id}">${t}</button>`).join('')}</nav>${g.html}`);
   } catch (e) {
     if (STATE.currentScreen !== 'help') return;
@@ -3172,7 +3189,7 @@ window.cpSvcChanged = function (v) { navigateTo(v); };
 function navigateTo(screen) {
   STATE.currentScreen = screen;
   try { cpSyncScope(); } catch (_) {}
-  if (STATE.isStaff) { try { localStorage.setItem('lf_screen', screen); } catch (_) {} }
+  if (STATE.isStaff && !HELP_TAB) { try { localStorage.setItem('lf_screen', screen); } catch (_) {} }
   document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.screen === screen));
   if (STATE.isStaff) { try { bankSubSync(); } catch (_) {} }
   renderScreen(screen);
