@@ -10793,17 +10793,21 @@ window.openClientEditInvoiceModal = async function(id) {
 };
 
 window.markClientInvoicePaid = async function(id) {
+  if (await payInvoiceAsk(id)) renderClientInvoices(document.getElementById('screen-container'));
+};
+// Marks a client's invoice paid. Always asks where the money went, so the bank line can find it. True when it was marked.
+async function payInvoiceAsk(id) {
   const { data: cur } = await sb.from('client_invoices').select('client_id,payment_method,status,invoice_number').eq('id', id).single();
-  if (!cur) { alert('Could not load the invoice.'); return; }
+  if (!cur) { alert('Could not load the invoice.'); return false; }
   const ask = await bizAskDeposit(cur.client_id, cur.payment_method, 'Mark invoice ' + (cur.invoice_number || '') + ' as paid');
-  if (!ask) return;
+  if (!ask) return false;
   let depAcct;
-  try { depAcct = await bizResolveDeposit(ask.value, cur.client_id); } catch (e) { alert(e.message); return; }
+  try { depAcct = await bizResolveDeposit(ask.value, cur.client_id); } catch (e) { alert(e.message); return false; }
   // A paid invoice counts as income by itself (Transactions + dashboard), so no separate income entry is created.
   const { error } = await sb.from('client_invoices').update({ status: 'paid', paid_at: new Date().toISOString(), deposit_account_id: depAcct }).eq('id', id);
-  if (error) { alert('Could not mark paid: ' + error.message); return; }
-  renderClientInvoices(document.getElementById('screen-container'));
-};
+  if (error) { alert('Could not mark paid: ' + error.message); return false; }
+  return true;
+}
 
 window.deleteClientInvoiceFromScreen = async function(id) {
   if (!confirm('Delete this invoice? This cannot be undone.')) return;
@@ -10974,8 +10978,10 @@ window.saveCIInvoice = async function(existingId) {
 
   if (savedError) { errEl.textContent = 'Error: ' + savedError.message; return; }
   document.getElementById('ci-modal').hidden = true;
-  if (STATE.isStaff) {
+  if (STATE.isStaff && STATE.currentScreen === 'adminInvoices') {
     renderAdminInvoices(document.getElementById('screen-container'));
+  } else if (STATE.isStaff) {
+    navigateTo('invoices'); // stay with the client, on Sales (Invoices)
   } else {
     bizAfterSave(renderClientInvoices);
   }
@@ -15703,8 +15709,7 @@ async function renderAdminInvoices(container) {
       btn.addEventListener('click', async () => {
         const invId = btn.dataset.invId;
         btn.disabled = true; btn.textContent = '…';
-        const { error } = await sb.from('client_invoices').update({ status: 'paid' }).eq('id', invId);
-        if (error) { btn.disabled = false; btn.textContent = '✓ Paid'; alert('Error: ' + error.message); return; }
+        if (!await payInvoiceAsk(invId)) { btn.disabled = false; btn.textContent = '✓ Paid'; return; }
         renderAdminInvoices(container);
       });
     });
@@ -15895,8 +15900,7 @@ function openAdminInvoiceDetail(inv, container) {
   if (paidBtn) {
     paidBtn.addEventListener('click', async () => {
       paidBtn.disabled = true; paidBtn.textContent = '…';
-      const { error } = await sb.from('client_invoices').update({ status: 'paid', paid_at: new Date().toISOString() }).eq('id', inv.id);
-      if (error) { paidBtn.disabled = false; paidBtn.textContent = '✓ Mark as Paid'; msgEl.innerHTML = `<span style="color:var(--red)">${esc(error.message)}</span>`; return; }
+      if (!await payInvoiceAsk(inv.id)) { paidBtn.disabled = false; paidBtn.textContent = '✓ Mark Paid'; return; }
       closeModal('adm-inv-backdrop');
       renderAdminInvoices(container);
     });
@@ -18850,6 +18854,8 @@ async function saveNewClient() {
     } catch (e) { alert('The client was created, but the portal login was not: ' + e.message + '\n\nOpen the client and press Create Login to try again.'); }
   }
 
+  // Load the new client into the Scope list, so its name and full menu are there without a page refresh
+  await refreshClientRows();
   closeModal('add-client-backdrop');
   navigateTo('clients');
 }

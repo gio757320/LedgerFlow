@@ -42,9 +42,8 @@ In the pictures, the orange boxes show what to press or fill in, in number order
 3. Under Services, tick **Bookkeeping**.
 4. Under Portal Access, **untick** “Create client portal login and send welcome email”. It starts ticked.
 5. Press **Create Client & Assign Tasks**.
-6. **Refresh the page.** Until you do, the new client’s menu is incomplete.
-7. Open **Clients** again and press **View** next to Practice Bakery. Scroll down and tick **This is a test client (sample data)**.
-8. Press **Open Workspace**. The Scope list should now say Practice Bakery.
+6. Press **View** next to Practice Bakery. Scroll down and tick **This is a test client (sample data)**.
+7. Press **Open Workspace**. The Scope list should now say Practice Bakery.
 
 Item 1, the Clients page:
 
@@ -58,7 +57,7 @@ Items 3 to 5, services and portal access:
 
 ![Bookkeeping ticked, portal login unticked, and the Create Client button](m04-services.webp)
 
-Items 7 and 8, marking it as a test client:
+Items 6 and 7, marking it as a test client:
 
 ![The test client box and the Open Workspace button](m05-test-client.webp)
 
@@ -75,23 +74,20 @@ Items 7 and 8, marking it as a test client:
 2. Under Customer, choose **Add a new customer** and type Sunset Events.
 3. Set Status to **Sent** and the invoice date to 12/26/2026.
 4. Add one line: Catering, quantity 1, price 500. Leave the tax at 0. Press **Save Invoice**.
-5. LedgerFlow may move you to a page called Invoices. Open **Sales (Invoices)** again from the menu.
-6. Press the green check (✅) on the invoice row.
-7. Under “Deposited to”, choose Practice Checking, then press **Mark as paid**.
+5. Press the green check (✅) on the invoice row.
+6. Under “Deposited to”, choose Practice Checking, then press **Mark as paid**.
 
 Items 2 to 4, the invoice:
 
 ![New invoice for Sunset Events, 500 dollars, status Sent](m07-invoice.webp)
 
-Items 5 and 6, the green check:
+Item 5, the green check:
 
 ![Sales (Invoices) page with the green check on the invoice row](m08-paid.webp)
 
-Item 7, where the money went:
+Item 6, where the money went:
 
 ![Deposited to Practice Checking, then Mark as paid](m09-deposited-to.webp)
-
-Use the ✅ here, not the **✓ Paid** button on the Invoices page. That one does not ask where the money went, so the bank line would not find its match.
 
 ### Step 5. Record an expense
 
