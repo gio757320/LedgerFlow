@@ -536,6 +536,8 @@ body.staff-menu #topbar-role-badge { background: rgba(63,143,63,.18); color:#2f7
   /* force page to show report area */
   #rpt-out { display: block !important; }
 }
+.fb-print-only { display: none; }
+@media print { .fb-print-only { display: block !important; } }
 #print-letterhead {
   display: none;
   margin-bottom: 24px;
@@ -3049,7 +3051,8 @@ function buildStaffMenu() {
   setLabel(adminInv, '🧾', 'Invoices (Firm)');
   const fProf = mk('firmprofile', '🏢', 'Firm Profile', 'nav-s-firm-profile'), fSvc = mk('firmservices', '🧰', 'Services (Firm)', 'nav-s-firm-services'), fExp = mk('firmexpenses', '💸', 'Expenses (Firm)', 'nav-s-firm-expenses'), fVen = mk('firmvendors', '🏪', 'Vendors (Firm)', 'nav-s-firm-vendors');
   setLabel(clients, '👥', 'Clients');
-  [fProf, $('nav-staff-btn'), $('nav-checklist-btn'), adminInv, fSvc, fExp, fVen, clients].forEach(n => firm.appendChild(n));
+  const fBooks = STATE.isAdmin ? mk('firmbooks', '📚', 'Firm Books', 'nav-s-firm-books') : null;   // administrators only (the database enforces it too)
+  [fProf, $('nav-staff-btn'), $('nav-checklist-btn'), adminInv, fSvc, fExp, fVen, fBooks, clients].filter(Boolean).forEach(n => firm.appendChild(n));
 }
 // ════════════════════════════════════════════════════════════
 //  HELP — the guides live in the repo folder help/ (one .md file per guide and language, pictures as .webp).
@@ -3331,6 +3334,9 @@ function renderScreen(screen) {
       break;
     case 'firmvendors':
       renderFirmVendors(container);
+      break;
+    case 'firmbooks':
+      renderFirmBooks(container);
       break;
     case 'clienttypes':
       renderClients(container);
@@ -7959,6 +7965,433 @@ window.fdClose = async function (cid) {
   if (error) { showToast('Could not close the month: ' + error.message, 'red'); return; }
   showToast('Month marked closed.');
   fdLoad();
+};
+
+// ════════════════════════════════════════════════════════════
+//  FIRM BOOKS (Dec 28 2026, migrations 0068 + 0069)
+//  The firm's own Profit & Loss, Balance Sheet, CFO view, Trial Balance and Journal, built from the firm ledger
+//  (firm_journal_entries / firm_journal_lines). Firm invoices and firm expenses post themselves (database triggers).
+//  Administrators only (menu item hidden for others, and the database refuses everyone else).
+// ════════════════════════════════════════════════════════════
+window._fb = window._fb || { tab: 'pl', from: '', to: '', accts: [], tot: [], byAcct: {}, check: null, ents: null, entsKey: '', cfo: null };
+const FB_TABS = [['pl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['cfo', 'CFO View'], ['tb', 'Trial Balance'], ['je', 'Journal']];
+const FB_KIND = { firm_invoice: 'Invoice', firm_invoice_payment: 'Payment received', firm_expense: 'Expense', firm_bill_payment: 'Bill paid' };
+const fbR2 = v => Math.round((+v + Number.EPSILON) * 100) / 100;
+
+async function renderFirmBooks(container) {
+  const f = window._fb;
+  if (!STATE.isAdmin) {
+    container.innerHTML = pageShell('Firm Books', '', '', '<div class="alert alert-red" style="margin:28px">Firm Books are for administrators only.</div>');
+    return;
+  }
+  loadFirmProfile();
+  if (!f.from) fbPeriod('year', true);
+  container.innerHTML = pageShell('Firm Books', "The firm's own profit and loss, balance sheet and key numbers", '',
+    '<div class="loading-block"><span class="spinner"></span> Loading the firm\'s books…</div>');
+  try { await fbLoad(); await fbEnsure(); }
+  catch (e) {
+    container.innerHTML = pageShell('Firm Books', '', '', `<div class="alert alert-red" style="margin:28px">The firm's books could not be loaded: ${esc(e.message || String(e))}</div>`);
+    return;
+  }
+  fbDraw();
+}
+
+async function fbLoad() {
+  const f = window._fb;
+  const [accts, tot] = await Promise.all([
+    bizFetchAll(() => sb.from('firm_accounts').select('id,account_number,name,type').order('account_number').order('id')),
+    sb.rpc('firm_ledger_totals')
+  ]);
+  if (tot.error) throw tot.error;
+  f.accts = accts; f.tot = (tot.data || []).map(r => ({ a: r.a, d: String(r.d).slice(0, 10), dr: +r.dr || 0, cr: +r.cr || 0 }));
+  f.byAcct = {}; f.tot.forEach(r => { (f.byAcct[r.a] = f.byAcct[r.a] || []).push(r); });
+  f.cfo = null; f.ents = null; f.check = null;
+}
+// Load whatever the open tab needs besides the totals
+async function fbEnsure() {
+  const f = window._fb;
+  if (f.tab === 'tb' && !f.check) { const r = await sb.rpc('firm_ledger_check'); f.check = r.error ? { error: r.error.message } : r.data; }
+  if (f.tab === 'je') {
+    const key = f.from + '|' + f.to;
+    if (!f.ents || f.entsKey !== key) {
+      f.ents = await bizFetchAll(() => sb.from('firm_journal_entries')
+        .select('id,entry_date,reference,description,source_kind,firm_journal_lines(account_id,debit,credit,memo,sort_order)')
+        .gte('entry_date', f.from).lte('entry_date', f.to).order('entry_date', { ascending: false }).order('id'));
+      f.entsKey = key;
+    }
+  }
+  if (f.tab === 'cfo' && !f.cfo) {
+    const q = async b => { try { return await bizFetchAll(b); } catch (_) { return []; } };
+    const [inv, bills] = await Promise.all([
+      q(() => sb.from('client_billing').select('id,client_id,amount,status,created_at,due_date,paid_at').order('id')),
+      q(() => sb.from('firm_expenses').select('id,merchant,amount,due_date,paid_at').not('due_date', 'is', null).order('id'))
+    ]);
+    f.cfo = { inv, bills };
+  }
+  if (f.hasOpen === undefined) {
+    const { data } = await sb.from('firm_journal_entries').select('id').eq('reference', 'OPEN-BAL').limit(1);
+    f.hasOpen = !!(data && data.length);
+  }
+}
+
+// ── Math from the daily totals ───────────────────────────────────────────────────────────────
+const fbDebitNormal = a => a.type === 'Asset' || a.type === 'Expense';
+function fbNet(a, from, to) {            // debits minus credits in the period (from / to may be null)
+  let s = 0; for (const r of (window._fb.byAcct[a.id] || [])) { if ((from && r.d < from) || (to && r.d > to)) continue; s += r.dr - r.cr; }
+  return s;
+}
+const fbAct = (a, from, to) => fbR2(fbDebitNormal(a) ? fbNet(a, from, to) : -fbNet(a, from, to));      // activity on its normal side
+const fbBal = (a, asOf) => fbAct(a, null, asOf);
+function fbTypeAct(type, from, to) { return fbR2(window._fb.accts.filter(a => a.type === type).reduce((s, a) => s + fbAct(a, from, to), 0)); }
+function fbPL(from, to) {
+  const f = window._fb, pick = t => f.accts.filter(a => a.type === t).map(a => ({ a, v: fbAct(a, from, to) })).filter(x => Math.abs(x.v) >= 0.005);
+  const inc = pick('Income'), exp = pick('Expense');
+  const ti = fbR2(inc.reduce((s, x) => s + x.v, 0)), te = fbR2(exp.reduce((s, x) => s + x.v, 0));
+  return { inc, exp, ti, te, net: fbR2(ti - te) };
+}
+function fbBS(asOf) {
+  const f = window._fb, rows = t => f.accts.filter(a => a.type === t).map(a => ({ name: `${a.account_number} · ${a.name}`, v: fbBal(a, asOf) })).filter(x => Math.abs(x.v) >= 0.005);
+  const assets = rows('Asset'), liab = rows('Liability'), eq = rows('Equity');
+  const yStart = asOf.slice(0, 4) + '-01-01';
+  const niAll = fbR2(fbTypeAct('Income', null, asOf) - fbTypeAct('Expense', null, asOf));
+  const niYtd = fbR2(fbTypeAct('Income', yStart, asOf) - fbTypeAct('Expense', yStart, asOf));
+  const niPrior = fbR2(niAll - niYtd);
+  if (Math.abs(niPrior) >= 0.005) eq.push({ name: 'Retained earnings from earlier years', v: niPrior });
+  eq.push({ name: 'Net profit this year to date', v: niYtd });
+  const sum = a => fbR2(a.reduce((s, x) => s + x.v, 0));
+  const ta = sum(assets), tl = sum(liab), te = sum(eq);
+  return { assets, liab, eq, ta, tl, te, diff: fbR2(ta - tl - te) };
+}
+
+// ── Period ────────────────────────────────────────────────────────────────────────────────────
+function fbPeriod(kind, quiet) {
+  const f = window._fb, t = bizTodayStr(), y = +t.slice(0, 4), m = +t.slice(5, 7), p2 = n => String(n).padStart(2, '0');
+  const eom = (yy, mm) => cfoYmd(new Date(yy, mm, 0));
+  if (kind === 'month') { f.from = `${y}-${p2(m)}-01`; f.to = t; }
+  else if (kind === 'lastmonth') { const yy = m === 1 ? y - 1 : y, mm = m === 1 ? 12 : m - 1; f.from = `${yy}-${p2(mm)}-01`; f.to = eom(yy, mm); }
+  else if (kind === 'quarter') { const q = Math.floor((m - 1) / 3) * 3 + 1; f.from = `${y}-${p2(q)}-01`; f.to = t; }
+  else if (kind === 'lastyear') { f.from = `${y - 1}-01-01`; f.to = `${y - 1}-12-31`; }
+  else { f.from = `${y}-01-01`; f.to = t; }
+  f.ents = null;
+  if (!quiet) fbRefresh();
+}
+async function fbRefresh() { try { await fbEnsure(); } catch (e) { showToast('Could not load: ' + (e.message || e), 'red'); } fbDraw(); }
+window.fbSetTab = async function (t) { window._fb.tab = t; await fbRefresh(); };
+window.fbSetDates = function () {
+  const f = window._fb, a = document.getElementById('fb-from'), b = document.getElementById('fb-to');
+  if (a && a.value) f.from = a.value; if (b && b.value) f.to = b.value;
+  if (f.from > f.to) { const x = f.from; f.from = f.to; f.to = x; }
+  f.ents = null; fbRefresh();
+};
+window.fbPer = k => fbPeriod(k);
+
+// ── Drawing ───────────────────────────────────────────────────────────────────────────────────
+const FB_TH = 'padding:8px 10px;border-bottom:2px solid #e2e8ef;font-size:11px;color:#6b7a8f;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap';
+const FB_TD = 'padding:7px 10px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right';
+function fbMoneyCell(v, o) { o = o || {}; return `<td style="${FB_TD};${o.bold ? 'font-weight:700;' : ''}${o.top ? 'border-top:2px solid #cfd8e3;' : ''}${v < 0 ? 'color:#d94f4f;' : ''}">${bizMoney(v)}</td>`; }
+function fbSecRow(label, span) { return `<tr><td colspan="${span}" style="padding:14px 10px 5px;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#6b7a8f">${esc(label)}</td></tr>`; }
+function fbLineRow(name, cells, o) { o = o || {}; return `<tr><td style="padding:7px 10px;${o.indent === false ? '' : 'padding-left:22px;'}${o.bold ? 'font-weight:700;' : ''}${o.top ? 'border-top:2px solid #cfd8e3;' : ''}overflow-wrap:anywhere">${esc(name)}</td>${cells}</tr>`; }
+function fbHead(title, sub) {
+  const p = window._firmProfile || {};
+  return `<div style="margin:0 0 16px"><div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6b7a8f">${esc(p.firm_name || 'Manrique & Associates LLC')}</div>` +
+    `<div style="font-size:20px;font-weight:800;color:${BIZ_C.ink};margin-top:2px">${esc(title)}</div><div style="font-size:12.5px;color:#6b7a8f;margin-top:2px">${esc(sub)}</div></div>`;
+}
+function fbBasisNote() {
+  return `<div style="font-size:11.5px;color:var(--muted);line-height:1.5;margin-top:14px">Accrual basis, from the firm's own ledger: an invoice counts as revenue the day it is created, an expense the day it is entered, and a bill is owed until it is marked paid. Cash and card entries come from the payment method you chose. Sales tax collected is not revenue. Not tax or legal advice.</div>`;
+}
+
+function fbPLHtml() {
+  const f = window._fb, len = cfoDays(f.from, f.to) + 1, pTo = cfoAddDays(f.from, -1), pFrom = cfoAddDays(pTo, -(len - 1));
+  const c = fbPL(f.from, f.to), p = fbPL(pFrom, pTo);
+  const names = new Map(); c.inc.concat(p.inc).concat(c.exp).concat(p.exp).forEach(x => names.set(x.a.id, x.a));
+  const sec = (label, key, tot) => {
+    const ids = [...names.values()].filter(a => (key === 'inc' ? a.type === 'Income' : a.type === 'Expense'));
+    const val = (o, id) => { const x = o[key].find(r => r.a.id === id); return x ? x.v : 0; };
+    return fbSecRow(label, 4) + (ids.length ? ids.map(a => fbLineRow(`${a.account_number} · ${a.name}`, fbMoneyCell(val(c, a.id)) + fbMoneyCell(val(p, a.id)) + `<td></td>`)).join('') :
+      `<tr><td colspan="4" style="padding:6px 22px;color:#9aa7b8;font-size:12.5px">Nothing recorded in this period.</td></tr>`) +
+      fbLineRow('Total ' + label.toLowerCase(), fbMoneyCell(c[tot], { bold: true, top: true }) + fbMoneyCell(p[tot], { bold: true, top: true }) + '<td></td>', { bold: true, top: true, indent: false });
+  };
+  const margin = c.ti > 0 ? (c.net / c.ti * 100).toFixed(1) + '%' : '—';
+  return `<div class="card"><div class="card-body" style="padding:24px">${fbHead('Profit & Loss', `${fmtDate(f.from)} to ${fmtDate(f.to)} · compared with ${fmtDate(pFrom)} to ${fmtDate(pTo)}`)}
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13.5px"><thead><tr><th style="${FB_TH};text-align:left">&nbsp;</th><th style="${FB_TH};text-align:right">This period</th><th style="${FB_TH};text-align:right">Previous period</th><th style="${FB_TH}"></th></tr></thead><tbody>
+    ${sec('Revenue', 'inc', 'ti')}${sec('Expenses', 'exp', 'te')}
+    ${fbLineRow('Net profit', fbMoneyCell(c.net, { bold: true, top: true }) + fbMoneyCell(p.net, { bold: true, top: true }) + `<td style="padding:7px 10px;border-top:2px solid #cfd8e3;font-size:12px;color:#6b7a8f">margin ${margin}</td>`, { bold: true, top: true, indent: false })}
+    </tbody></table></div>${fbBasisNote()}</div></div>`;
+}
+
+function fbBSHtml() {
+  const f = window._fb, b = fbBS(f.to);
+  const sec = (label, list, total, tl) => fbSecRow(label, 2) + (list.length ? list.map(x => fbLineRow(x.name, fbMoneyCell(x.v))).join('') : `<tr><td colspan="2" style="padding:6px 22px;color:#9aa7b8;font-size:12.5px">Nothing here yet.</td></tr>`) +
+    fbLineRow(tl, fbMoneyCell(total, { bold: true, top: true }), { bold: true, top: true, indent: false });
+  const warn = Math.abs(b.diff) >= 0.005 ? `<div class="alert alert-red" style="margin-bottom:12px">The balance sheet is out of balance by ${bizMoney(b.diff)}. This should never happen. Please tell Claude.</div>` : '';
+  const noOpen = !f.hasOpen ? `<div style="background:#fbf1d9;border:1px solid #e8d49a;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px">No opening balances yet, so the bank balance only reflects the invoices and expenses entered since the firm books started. <a href="#" onclick="fbOpenBalances();return false" style="font-weight:700">Enter opening balances</a></div>` : '';
+  return `<div class="card"><div class="card-body" style="padding:24px">${fbHead('Balance Sheet', 'As of ' + fmtDate(f.to))}${warn}${noOpen}
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13.5px"><thead><tr><th style="${FB_TH};text-align:left">&nbsp;</th><th style="${FB_TH};text-align:right">${esc(fmtDate(f.to))}</th></tr></thead><tbody>
+    ${sec('Assets', b.assets, b.ta, 'Total assets')}${sec('Liabilities', b.liab, b.tl, 'Total liabilities')}${sec('Equity', b.eq, b.te, 'Total equity')}
+    ${fbLineRow('Total liabilities and equity', fbMoneyCell(fbR2(b.tl + b.te), { bold: true, top: true }), { bold: true, top: true, indent: false })}
+    </tbody></table></div>${fbBasisNote()}</div></div>`;
+}
+
+function fbTBHtml() {
+  const f = window._fb;
+  const rows = f.accts.map(a => ({ a, net: fbR2(fbNet(a, null, f.to)) })).filter(x => Math.abs(x.net) >= 0.005);
+  const dr = fbR2(rows.reduce((s, x) => s + (x.net > 0 ? x.net : 0), 0)), cr = fbR2(rows.reduce((s, x) => s + (x.net < 0 ? -x.net : 0), 0));
+  const body = rows.length ? rows.map(x => `<tr><td style="padding:7px 10px">${esc(x.a.account_number)} · ${esc(x.a.name)}</td><td style="padding:7px 10px;font-size:12px;color:#6b7a8f">${esc(x.a.type)}</td>` +
+    `<td style="${FB_TD}">${x.net > 0 ? bizMoney(x.net) : ''}</td><td style="${FB_TD}">${x.net < 0 ? bizMoney(-x.net) : ''}</td></tr>`).join('')
+    : `<tr><td colspan="4" style="padding:18px;text-align:center;color:#9aa7b8">Nothing in the ledger yet.</td></tr>`;
+  const ck = f.check;
+  let proof = '';
+  if (ck && ck.error) proof = `<div class="alert alert-red" style="margin-top:14px">The proof could not be loaded: ${esc(ck.error)}</div>`;
+  else if (ck) {
+    const ok = (a, b) => Math.abs(+a - +b) < 0.005;
+    const row = (good, text) => `<div style="display:flex;gap:8px;padding:5px 0;font-size:13px"><span>${good ? '✅' : '⚠️'}</span><span>${text}</span></div>`;
+    const miss = (+ck.invoices_not_posted || 0) + (+ck.payments_not_posted || 0) + (+ck.expenses_not_posted || 0);
+    proof = bizCard('Proof: do the books match the records?', 'As of today', row(ok(ck.ar_ledger, ck.ar_invoices), `Accounts Receivable in the ledger ${bizMoney(+ck.ar_ledger)} · unpaid firm invoices ${bizMoney(+ck.ar_invoices)}`) +
+      row(ok(ck.ap_ledger, ck.ap_bills), `Accounts Payable in the ledger ${bizMoney(+ck.ap_ledger)} · unpaid firm bills ${bizMoney(+ck.ap_bills)}`) +
+      row(miss === 0, miss === 0 ? 'Every firm invoice, payment and expense is in the ledger.' : `${miss} record${miss === 1 ? ' is' : 's are'} not in the ledger (${ck.invoices_not_posted} invoices, ${ck.payments_not_posted} payments, ${ck.expenses_not_posted} expenses). Open it and save it again to post it.`));
+    proof = `<div style="margin-top:16px">${proof}</div>`;
+  }
+  return `<div class="card"><div class="card-body" style="padding:24px">${fbHead('Trial Balance', 'As of ' + fmtDate(f.to) + ' · every account\'s balance; debits must equal credits')}
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13.5px"><thead><tr><th style="${FB_TH};text-align:left">Account</th><th style="${FB_TH};text-align:left">Type</th><th style="${FB_TH};text-align:right">Debit</th><th style="${FB_TH};text-align:right">Credit</th></tr></thead><tbody>${body}
+    <tr style="font-weight:700"><td colspan="2" style="padding:8px 10px;border-top:2px solid #cfd8e3">Total</td><td style="${FB_TD};border-top:2px solid #cfd8e3;font-weight:700">${bizMoney(dr)}</td><td style="${FB_TD};border-top:2px solid #cfd8e3;font-weight:700">${bizMoney(cr)}</td></tr></tbody></table></div>
+    <div style="margin-top:10px;font-size:13px;font-weight:600;color:${Math.abs(dr - cr) < 0.005 ? '#2e9e6b' : '#d94f4f'}">${Math.abs(dr - cr) < 0.005 ? '✓ Debits equal credits' : 'Out of balance by ' + bizMoney(fbR2(dr - cr))}</div>${proof}</div></div>`;
+}
+
+function fbJEHtml() {
+  const f = window._fb, ents = f.ents || [], an = {}; f.accts.forEach(a => { an[a.id] = `${a.account_number} ${a.name}`; });
+  const kind = e => e.source_kind ? (FB_KIND[e.source_kind] || 'Automatic') : (e.reference === 'OPEN-BAL' ? 'Opening balances' : 'Manual');
+  const rows = ents.map(e => {
+    const ls = (e.firm_journal_lines || []).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    const manual = !e.source_kind;
+    return `<tr style="vertical-align:top"><td style="padding:9px 10px;white-space:nowrap;font-size:12px">${esc(fmtDate(e.entry_date))}</td>` +
+      `<td style="padding:9px 10px;min-width:180px"><div style="font-weight:600">${esc(e.description || '')}</div><div style="font-size:11px;color:#6b7a8f">${esc(kind(e))}${e.reference && e.reference !== 'OPEN-BAL' ? ' · ' + esc(e.reference) : ''}</div></td>` +
+      `<td style="padding:9px 10px;font-size:12.5px">${ls.map(l => `<div style="display:flex;justify-content:space-between;gap:14px"><span style="${+l.credit > 0 ? 'padding-left:18px;color:#5b6b7b' : ''}">${esc(an[l.account_id] || 'Account')}</span><span style="font-variant-numeric:tabular-nums;white-space:nowrap">${+l.debit > 0 ? 'Dr ' + bizMoney(+l.debit) : 'Cr ' + bizMoney(+l.credit)}</span></div>`).join('')}</td>` +
+      `<td style="padding:9px 10px;text-align:right">${manual ? `<button class="btn" title="Delete this entry" onclick="fbDeleteEntry('${esc(e.id)}')" style="padding:4px 9px;background:#fff;color:#c0392b;border:1.5px solid #e6b7b0;font-size:12px">🗑</button>` : ''}</td></tr>`;
+  }).join('');
+  return `<div class="card"><div class="card-body" style="padding:24px">${fbHead('Journal', `${fmtDate(f.from)} to ${fmtDate(f.to)} · ${ents.length} entr${ents.length === 1 ? 'y' : 'ies'}`)}
+    <div style="font-size:12.5px;color:#6b7a8f;margin-bottom:10px">Entries made by invoices and expenses are automatic and locked: change the invoice or expense instead. Manual entries and opening balances can be deleted here.</div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="${FB_TH};text-align:left">Date</th><th style="${FB_TH};text-align:left">What</th><th style="${FB_TH};text-align:left">Debit / credit</th><th style="${FB_TH}"></th></tr></thead><tbody>${rows || `<tr><td colspan="4" style="padding:22px;text-align:center;color:#9aa7b8">No entries in this period.</td></tr>`}</tbody></table></div></div></div>`;
+}
+
+function fbAgingTable(a, who, empty) {
+  if (!a.list.length) return bizEmpty(empty);
+  const shown = a.list.slice(0, 12), more = a.list.length - shown.length;
+  return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr><th style="${FB_TH};text-align:left">${who}</th>${a.buckets.map(x => `<th style="${FB_TH};text-align:right">${x}</th>`).join('')}<th style="${FB_TH};text-align:right">Total</th></tr></thead><tbody>` +
+    shown.map(r => `<tr><td style="padding:6px 10px;overflow-wrap:anywhere">${esc(r.name)}</td>${r.b.map((v, i) => `<td style="${FB_TD};${v ? (i >= 2 ? 'color:#d94f4f' : '') : 'color:#9aa7b8'}">${v ? bizMoney(v) : '—'}</td>`).join('')}<td style="${FB_TD}">${bizMoney(r.total)}</td></tr>`).join('') +
+    (more > 0 ? `<tr><td colspan="7" style="padding:6px 10px;color:#6b7a8f">and ${more} more (included in the totals)</td></tr>` : '') +
+    `<tr style="font-weight:700"><td style="padding:8px 10px;border-top:2px solid #e2e8ef">Total</td>${a.tot.map(v => `<td style="${FB_TD};border-top:2px solid #e2e8ef;font-weight:700">${bizMoney(v)}</td>`).join('')}<td style="${FB_TD};border-top:2px solid #e2e8ef;font-weight:700">${bizMoney(a.grand)}</td></tr></tbody></table></div>`;
+}
+
+function fbCfoHtml() {
+  const f = window._fb, d = f.cfo || { inv: [], bills: [] }, today = bizTodayStr();
+  const len = cfoDays(f.from, f.to) + 1, pTo = cfoAddDays(f.from, -1), pFrom = cfoAddDays(pTo, -(len - 1));
+  const c = fbPL(f.from, f.to), p = fbPL(pFrom, pTo);
+  const keys = cfoMonthKeys(f.to, 12), mEnd = k => { const [y, m] = k.split('-').map(Number); return cfoYmd(new Date(y, m, 0)); };
+  const revM = keys.map(k => fbTypeAct('Income', k + '-01', mEnd(k))), expM = keys.map(k => fbTypeAct('Expense', k + '-01', mEnd(k)));
+  const cashAccts = f.accts.filter(a => a.type === 'Asset' && /checking|savings|cash|bank/i.test(a.name));
+  const cash = cashAccts.length ? fbR2(cashAccts.reduce((s, a) => s + fbBal(a, f.to), 0)) : null;
+  const arAcct = f.accts.find(a => a.account_number === '1100'), apAccts = f.accts.filter(a => a.account_number === '2000' || a.account_number === '2100');
+  const ar = arAcct ? fbBal(arAcct, f.to) : 0, owe = fbR2(apAccts.reduce((s, a) => s + fbBal(a, f.to), 0));
+  const margin = c.ti > 0 ? c.net / c.ti * 100 : null;
+  const kpi = (lab, val, sub, color) => `<div style="background:#fff;border:1px solid #e2e8ef;border-radius:10px;padding:14px 16px;min-width:0"><div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:${BIZ_C.text};margin-bottom:5px">${lab}</div><div style="font-size:20px;font-weight:700;color:${color};font-variant-numeric:tabular-nums;overflow-wrap:anywhere">${val}</div><div style="font-size:11px;color:${BIZ_C.text};margin-top:3px">${sub}</div></div>`;
+  const kpis = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin-bottom:14px">` +
+    kpi('Revenue', bizMoney(c.ti), `this period${bizChange(c.ti, p.ti)}`, BIZ_C.income) + kpi('Expenses', bizMoney(c.te), `this period${bizChange(c.te, p.te, true)}`, BIZ_C.expense) +
+    kpi('Net profit', bizMoney(c.net), `revenue minus expenses${bizChange(c.net, p.net)}`, c.net >= 0 ? BIZ_C.ink : '#d94f4f') +
+    kpi('Profit margin', margin == null ? '—' : margin.toFixed(1) + '%', 'net profit ÷ revenue', margin != null && margin < 0 ? '#d94f4f' : BIZ_C.ink) +
+    kpi('Cash', cash == null ? '—' : bizMoney(cash), 'bank accounts, as of ' + esc(fmtDate(f.to)), BIZ_C.cur) +
+    kpi('Clients owe the firm', bizMoney(ar), 'Accounts Receivable in the ledger', BIZ_C.ink) + kpi('The firm owes', bizMoney(owe), 'bills + credit card, in the ledger', BIZ_C.ink) + '</div>';
+  const hasAny = revM.some(v => v > 0) || expM.some(v => v > 0);
+  const trend = bizCard('Revenue and expenses, last 12 months', `${cfoMonthLabel(keys[0], true)} to ${cfoMonthLabel(keys[11], true)}`,
+    hasAny ? bizLegend([{ name: 'Revenue', color: BIZ_C.income }, { name: 'Expenses', color: BIZ_C.expense }]) + bizBars([{ name: 'Revenue', color: BIZ_C.income, values: revM }, { name: 'Expenses', color: BIZ_C.expense, values: expM }], 'Firm revenue and expenses by month, last 12 months', 960, 260, keys.map(k => cfoMonthLabel(k, false))) : bizEmpty('No revenue or expenses in the last 12 months.'), true);
+  const mKey = keys[11], pmKey = keys[10], ytdFrom = f.to.slice(0, 4) + '-01-01';
+  const col = (a, b) => { const r = fbTypeAct('Income', a, b), e = fbTypeAct('Expense', a, b); return { r, e, n: fbR2(r - e), m: r > 0 ? (r - e) / r * 100 : null }; };
+  const cols = [[cfoMonthLabel(mKey, true), col(mKey + '-01', mEnd(mKey))], [cfoMonthLabel(pmKey, true), col(pmKey + '-01', mEnd(pmKey))], [`Year to date ${f.to.slice(0, 4)}`, col(ytdFrom, f.to)]];
+  const tdn = (v, clr) => `<td style="${FB_TD};${clr ? 'color:' + clr + ';' : ''}">${v}</td>`;
+  const cmpRow = (lab, fn, clr, bold) => `<tr><td style="padding:7px 10px;${bold ? 'font-weight:700;' : ''}">${lab}</td>${cols.map(x => tdn(fn(x[1]), typeof clr === 'function' ? clr(x[1]) : clr)).join('')}</tr>`;
+  const compare = bizCard('Month comparison', `Month of ${cfoMonthLabel(mKey, true)}, the month before, and the year to date`,
+    `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="${FB_TH};text-align:left">&nbsp;</th>${cols.map(x => `<th style="${FB_TH};text-align:right">${esc(x[0])}</th>`).join('')}</tr></thead><tbody>` +
+    cmpRow('Revenue', x => bizMoney(x.r), BIZ_C.income) + cmpRow('Expenses', x => bizMoney(x.e), BIZ_C.expense) + cmpRow('Net profit', x => bizMoney(x.n), x => x.n < 0 ? '#d94f4f' : BIZ_C.ink, true) + cmpRow('Profit margin', x => x.m == null ? '—' : x.m.toFixed(1) + '%', null) + '</tbody></table></div>');
+  const cats = c.exp.slice().sort((a, b) => b.v - a.v), top = cats.slice(0, 6), rest = cats.slice(6).reduce((s, x) => s + x.v, 0);
+  const slices = top.map(x => ({ name: x.a.name, value: x.v })).concat(rest > 0 ? [{ name: 'Everything else', value: rest }] : []).map((x, i) => ({ ...x, color: BIZ_PIE[i % BIZ_PIE.length] }));
+  const catCard = bizCard('Where the money goes', 'Expenses by category, this period', slices.length ? `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap"><div style="flex:0 0 170px;max-width:100%">${bizDonut(slices, 'Expenses', null, 'Firm expenses by category')}</div><div style="flex:1 1 180px;min-width:0">${fcBarList(slices, bizMoney)}</div></div>` : bizEmpty('No expenses recorded in this period.'));
+  // Top clients: invoices created in the period (before nothing fancy: the invoice total)
+  const nm = {}; (STATE.clientRows || []).forEach(r => { nm[r.id] = r.full_name; });
+  const by = {}; d.inv.filter(i => (i.status === 'paid' || i.status === 'unpaid')).forEach(i => { const dt = cfoYmd(new Date(i.created_at)); if (dt >= f.from && dt <= f.to) { const k = nm[i.client_id] || 'Client'; by[k] = (by[k] || 0) + (+i.amount || 0); } });
+  const topC = Object.entries(by).map(([name, value]) => ({ name, value: fbR2(value), color: BIZ_C.income })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const clientsCard = bizCard('Top clients', 'Billed this period (invoice totals)', topC.length ? fcBarList(topC, bizMoney) : bizEmpty('No invoices created in this period.'));
+  const arAging = cfoAging(d.inv.filter(i => i.status === 'unpaid').map(i => ({ name: nm[i.client_id] || 'Client', amount: +i.amount || 0, due: i.due_date })), today);
+  const apAging = cfoAging(d.bills.filter(b => !b.paid_at).map(b => ({ name: (b.merchant || '').trim() || 'No vendor named', amount: +b.amount || 0, due: b.due_date })), today);
+  const grid = (...x) => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-bottom:14px">${x.join('')}</div>`;
+    return `<div class="card"><div class="card-body" style="padding:24px">${fbHead('CFO View', `${fmtDate(f.from)} to ${fmtDate(f.to)}`)}${kpis}${grid(trend)}${grid(compare, catCard)}${grid(clientsCard)}
+    ${grid(bizCard('Who owes the firm', 'Unpaid firm invoices by how late they are, as of today', fbAgingTable(arAging, 'Client', 'No unpaid firm invoices. 🎉'), true))}
+    ${grid(bizCard('What the firm owes', 'Unpaid firm bills by how late they are, as of today', fbAgingTable(apAging, 'Vendor', 'No unpaid bills with a due date.'), true))}
+    ${fbBasisNote()}</div></div>`;
+}
+
+function fbDraw() {
+  const container = document.getElementById('screen-container'); if (!container || STATE.currentScreen !== 'firmbooks') return;
+  const f = window._fb;
+  const chip = (on, label, fn) => `<button class="rpt-chip" onclick="${fn}" style="${on ? 'border-color:var(--navy,#0f1f3d);background:var(--navy,#0f1f3d);color:#fff;' : ''}">${label}</button>`;
+  const tabs = FB_TABS.map(([k, l]) => `<button class="rpt-chip fb-tab ${f.tab === k ? 'active' : ''}" data-tab="${k}" onclick="fbSetTab('${k}')" style="padding:8px 16px;font-size:13px;font-weight:600;${f.tab === k ? 'border-color:var(--navy,#0f1f3d);background:var(--navy,#0f1f3d);color:#fff;' : ''}">${l}</button>`).join('');
+  const asOfOnly = f.tab === 'bs' || f.tab === 'tb';
+  const per = [['month', 'This month'], ['lastmonth', 'Last month'], ['quarter', 'This quarter'], ['year', 'This year'], ['lastyear', 'Last year']].map(([k, l]) => chip(false, l, `fbPer('${k}')`)).join('');
+  const controls = `<div id="rpt-controls" style="background:var(--surface);border:1.5px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:18px;display:grid;gap:12px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${tabs}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.07em">${asOfOnly ? 'As of' : 'Period'}</span>
+      ${asOfOnly ? '' : `<input id="fb-from" type="date" value="${esc(f.from)}" onchange="fbSetDates()" style="padding:8px 10px;border-radius:8px;border:1.5px solid var(--border)"><span style="color:var(--muted)">to</span>`}
+      <input id="fb-to" type="date" value="${esc(f.to)}" onchange="fbSetDates()" style="padding:8px 10px;border-radius:8px;border:1.5px solid var(--border)">${per}</div></div>`;
+  const body = { pl: fbPLHtml, bs: fbBSHtml, cfo: fbCfoHtml, tb: fbTBHtml, je: fbJEHtml }[f.tab]();
+  const actions = `<button class="btn" onclick="fbOpenBalances()" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">${f.hasOpen ? '✓ Opening balances' : '🏁 Opening balances'}</button>` +
+    `<button class="btn" onclick="fbManualEntry()" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">➕ Manual entry</button>` +
+    `<button class="btn" onclick="rptPrint()" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">🖨 Print</button>` +
+    `<button class="btn btn-primary" onclick="fbDownloadXlsx()">⬇ Excel</button>`;
+  const css = '<style>.rpt-chip{padding:6px 12px;border-radius:999px;border:1.5px solid var(--border);background:transparent;color:var(--text);font-size:12px;cursor:pointer}.rpt-chip:hover{border-color:var(--navy,#0f1f3d)}</style>';
+  container.innerHTML = pageShell('Firm Books', "The firm's own profit and loss, balance sheet and key numbers", actions, css + controls + `<div id="rpt-output"><div class="fb-print-only">${window._firmProfile ? fpLetterhead() : ''}</div>${body}</div>`);
+}
+
+// ── Opening balances and manual entries ───────────────────────────────────────────────────────
+function fbAcctOptions(selId) {
+  const f = window._fb;
+  return '<option value="">— Choose an account —</option>' + ['Asset', 'Liability', 'Equity', 'Income', 'Expense'].map(t =>
+    `<optgroup label="${({ Asset: 'Assets', Liability: 'Liabilities', Equity: 'Equity', Income: 'Revenue', Expense: 'Expenses' })[t]}">` + f.accts.filter(a => a.type === t).map(a => `<option value="${esc(a.id)}" ${a.id === selId ? 'selected' : ''}>${esc(a.account_number)} — ${esc(a.name)}</option>`).join('') + '</optgroup>').join('');
+}
+window.fbOpenBalances = function () {
+  const f = window._fb;
+  if (f.hasOpen) { showToast('Opening balances are already entered. To redo them, delete that entry in the Journal tab first.', 'red'); return; }
+  const y = new Date().getFullYear();
+  const rows = f.accts.filter(a => ['Asset', 'Liability', 'Equity'].includes(a.type)).map(a => `<div style="display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid #f0f0eb"><label for="fbob-${esc(a.id)}" style="font-size:13px">${esc(a.account_number)} · ${esc(a.name)} <span style="color:var(--muted);font-size:11px">${esc(a.type)}</span></label><input class="fb-ob" id="fbob-${esc(a.id)}" data-id="${esc(a.id)}" data-type="${esc(a.type)}" type="number" step="0.01" placeholder="0.00" oninput="fbObCalc()" style="padding:7px 9px;border:1.5px solid var(--border);border-radius:8px;text-align:right"></div>`).join('');
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'fb-ob-backdrop';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:560px"><div class="modal-header"><h3>🏁 Opening balances</h3><button class="modal-close" onclick="closeModal('fb-ob-backdrop')">✕</button></div>
+    <div class="modal-body" style="max-height:70vh;overflow-y:auto"><p style="font-size:13px;color:var(--muted);margin-top:0">What the firm had on the day its books begin: bank balances, what it owed, and so on. Type each balance as a positive number; a negative number flips it (for example accumulated depreciation). Owner Equity fills itself in so everything balances. This can be done once.</p>
+      <div class="form-group"><label for="fbob-date">Date *</label><input id="fbob-date" type="date" value="${y}-01-01"></div>${rows}
+      <div id="fbob-plug" style="margin-top:12px;font-size:13px;font-weight:600"></div><div class="modal-error" id="fbob-error"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('fb-ob-backdrop')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button><button class="btn btn-primary" id="fbob-save" onclick="fbObSave()">💾 Save opening balances</button></div></div>`;
+  document.body.appendChild(bd); bd.addEventListener('click', e => { if (e.target === bd) closeModal('fb-ob-backdrop'); }); fbObCalc();
+};
+function fbObLines() {
+  const out = []; document.querySelectorAll('.fb-ob').forEach(i => { const v = parseFloat(i.value); if (v && isFinite(v)) out.push({ account: i.dataset.id, type: i.dataset.type, amount: fbR2(v) }); }); return out;
+}
+window.fbObCalc = function () {
+  let dr = 0, cr = 0; fbObLines().forEach(l => { if ((l.type === 'Asset') === (l.amount > 0)) dr += Math.abs(l.amount); else cr += Math.abs(l.amount); });
+  const el = document.getElementById('fbob-plug'); if (!el) return; const d = fbR2(dr - cr);
+  el.textContent = Math.abs(d) < 0.005 ? 'Everything balances on its own.' : `Owner Equity (balancing line): ${bizMoney(Math.abs(d))} ${d > 0 ? 'credit' : 'debit'}`;
+};
+window.fbObSave = async function () {
+  const err = document.getElementById('fbob-error'), btn = document.getElementById('fbob-save'), date = document.getElementById('fbob-date').value, lines = fbObLines();
+  if (!date) { err.textContent = 'Please choose the date.'; return; }
+  if (!lines.length) { err.textContent = 'Enter at least one balance.'; return; }
+  btn.disabled = true;
+  const { error } = await sb.rpc('firm_opening_balances', { p_date: date, p_lines: lines.map(l => ({ account: l.account, amount: l.amount })) });
+  if (error) { err.textContent = 'Could not save: ' + error.message; btn.disabled = false; return; }
+  closeModal('fb-ob-backdrop'); showToast('Opening balances saved.');
+  window._fb.hasOpen = true; await fbLoad(); await fbRefresh();
+};
+const FB_TEMPLATES = [
+  ['Owner put money into the firm', '1000', '3000'], ['Owner took money out (draw)', '3100', '1000'], ['Paid the credit card bill', '2100', '1000'],
+  ['Moved money to savings', '1010', '1000'], ['Bought equipment', '1500', '1000'], ['Depreciation for the period', '5800', '1510']
+];
+window.fbManualEntry = function () {
+  const f = window._fb, today = bizTodayStr();
+  const bd = document.createElement('div'); bd.className = 'modal-backdrop'; bd.id = 'fb-me-backdrop';
+  bd.innerHTML = `<div class="modal" role="dialog" style="max-width:640px"><div class="modal-header"><h3>➕ Manual entry</h3><button class="modal-close" onclick="closeModal('fb-me-backdrop')">✕</button></div>
+    <div class="modal-body" style="max-height:70vh;overflow-y:auto"><p style="font-size:13px;color:var(--muted);margin-top:0">For things that are not an invoice or an expense: money the owner puts in or takes out, paying the credit card, moving money between accounts, equipment. Debits must equal credits.</p>
+      <div class="form-row"><div class="form-group"><label for="fbme-date">Date *</label><input id="fbme-date" type="date" value="${today}"></div><div class="form-group"><label for="fbme-ref">Reference</label><input id="fbme-ref" type="text" placeholder="Optional"></div></div>
+      <div class="form-group"><label for="fbme-memo">What is this? *</label><input id="fbme-memo" type="text" placeholder="For example: Owner put money in"></div>
+      <div class="form-group"><label for="fbme-tpl">Start from</label><select id="fbme-tpl" onchange="fbMeTpl()"><option value="">— Pick a common one, or fill in the lines yourself —</option>${FB_TEMPLATES.map((t, i) => `<option value="${i}">${esc(t[0])}</option>`).join('')}</select></div>
+      <div id="fbme-lines"></div><button class="btn" type="button" onclick="fbMeAdd()" style="margin:6px 0;background:var(--surface);color:var(--text);border:1.5px solid var(--border)">+ Add a line</button>
+      <div id="fbme-tot" style="margin-top:8px;font-size:13px;font-weight:600"></div><div class="modal-error" id="fbme-error"></div></div>
+    <div class="modal-footer"><button class="btn" onclick="closeModal('fb-me-backdrop')" style="background:var(--surface);color:var(--text);border:1.5px solid var(--border)">Cancel</button><button class="btn btn-primary" id="fbme-save" onclick="fbMeSave()">💾 Save entry</button></div></div>`;
+  document.body.appendChild(bd); bd.addEventListener('click', e => { if (e.target === bd) closeModal('fb-me-backdrop'); });
+  fbMeAdd(); fbMeAdd(); fbMeCalc(); document.getElementById('fbme-memo').focus();
+};
+window.fbMeAdd = function (acctId) {
+  const host = document.getElementById('fbme-lines'); if (!host) return;
+  const d = document.createElement('div'); d.className = 'fbme-line'; d.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) 100px 100px;gap:8px;margin-bottom:8px';
+  d.innerHTML = `<select class="fbme-acct" aria-label="Account" style="min-width:0">${fbAcctOptions(acctId)}</select><input class="fbme-dr" type="number" step="0.01" min="0" placeholder="Debit" aria-label="Debit" oninput="fbMeCalc()" style="text-align:right"><input class="fbme-cr" type="number" step="0.01" min="0" placeholder="Credit" aria-label="Credit" oninput="fbMeCalc()" style="text-align:right">`;
+  host.appendChild(d);
+};
+window.fbMeTpl = function () {
+  const i = document.getElementById('fbme-tpl').value; if (i === '') return;
+  const t = FB_TEMPLATES[+i], f = window._fb, id = n => (f.accts.find(a => a.account_number === n) || {}).id;
+  const host = document.getElementById('fbme-lines'); host.innerHTML = ''; fbMeAdd(id(t[1])); fbMeAdd(id(t[2]));
+  const memo = document.getElementById('fbme-memo'); if (!memo.value.trim()) memo.value = t[0];
+  fbMeCalc();
+};
+function fbMeLines() {
+  return [...document.querySelectorAll('.fbme-line')].map(r => ({ account: r.querySelector('.fbme-acct').value, debit: parseFloat(r.querySelector('.fbme-dr').value) || 0, credit: parseFloat(r.querySelector('.fbme-cr').value) || 0 }));
+}
+window.fbMeCalc = function () {
+  const ls = fbMeLines(), dr = fbR2(ls.reduce((s, l) => s + l.debit, 0)), cr = fbR2(ls.reduce((s, l) => s + l.credit, 0)), el = document.getElementById('fbme-tot'); if (!el) return;
+  el.style.color = dr === cr && dr > 0 ? '#2e9e6b' : '#6b7a8f';
+  el.textContent = `Debits ${bizMoney(dr)} · Credits ${bizMoney(cr)}` + (dr === cr && dr > 0 ? ' · balanced ✓' : dr === cr ? '' : ` · difference ${bizMoney(fbR2(dr - cr))}`);
+};
+window.fbMeSave = async function () {
+  const err = document.getElementById('fbme-error'), btn = document.getElementById('fbme-save'), date = document.getElementById('fbme-date').value, memo = document.getElementById('fbme-memo').value.trim();
+  const ls = fbMeLines().filter(l => l.account || l.debit || l.credit);
+  if (!date) { err.textContent = 'Please choose the date.'; return; }
+  if (!memo) { err.textContent = 'Please say what this is.'; return; }
+  if (ls.some(l => !l.account || (l.debit > 0) === (l.credit > 0))) { err.textContent = 'Each line needs an account and either a debit or a credit (not both).'; return; }
+  const dr = fbR2(ls.reduce((s, l) => s + l.debit, 0)), cr = fbR2(ls.reduce((s, l) => s + l.credit, 0));
+  if (ls.length < 2 || dr !== cr || dr <= 0) { err.textContent = 'Debits and credits must be equal, with at least two lines.'; return; }
+  btn.disabled = true;
+  const { error } = await sb.rpc('firm_manual_entry', { p_date: date, p_memo: memo, p_ref: document.getElementById('fbme-ref').value.trim() || null, p_lines: ls });
+  if (error) { err.textContent = 'Could not save: ' + error.message; btn.disabled = false; return; }
+  closeModal('fb-me-backdrop'); showToast('Entry saved.'); await fbLoad(); await fbRefresh();
+};
+window.fbDeleteEntry = async function (id) {
+  const e = (window._fb.ents || []).find(x => x.id === id), isOpen = e && e.reference === 'OPEN-BAL';
+  if (!confirm(isOpen ? 'Delete the opening balances? You can enter them again afterwards.' : 'Delete this manual entry? This cannot be undone.')) return;
+  const { error } = await sb.rpc('firm_delete_manual_entry', { p_id: id });
+  if (error) { showToast('Could not delete: ' + error.message, 'red'); return; }
+  if (isOpen) window._fb.hasOpen = false;
+  showToast('Entry deleted.'); await fbLoad(); await fbRefresh();
+};
+
+// ── Excel / Google Sheets download ────────────────────────────────────────────────────────────
+window.fbDownloadXlsx = function () {
+  const f = window._fb;
+  if (typeof XLSX === 'undefined') { showToast('Excel library not loaded yet — please try again in a moment.', 'error'); return; }
+  const CUR = '"$"#,##0.00;[Red]-"$"#,##0.00';
+  const n = v => (v == null || !isFinite(v)) ? '' : { t: 'n', v: fbR2(v), z: CUR };
+  const fm = (formula, v) => ({ t: 'n', f: formula, v: fbR2(v), z: CUR });
+  const sheet = (rows, widths) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({ wch: w })); return ws; };
+  const wb = XLSX.utils.book_new(), firm = ((window._firmProfile || {}).firm_name) || 'Manrique & Associates LLC';
+  // Profit & Loss
+  const len = cfoDays(f.from, f.to) + 1, pTo = cfoAddDays(f.from, -1), pFrom = cfoAddDays(pTo, -(len - 1)), c = fbPL(f.from, f.to), p = fbPL(pFrom, pTo);
+  const ids = new Map(); c.inc.concat(p.inc, c.exp, p.exp).forEach(x => ids.set(x.a.id, x.a));
+  const pl = [[firm], ['Profit & Loss'], [`${f.from} to ${f.to}`, `Compared with ${pFrom} to ${pTo}`], [], ['Account', 'This period', 'Previous period']];
+  const section = (label, type, key) => {
+    pl.push([label]); const list = [...ids.values()].filter(a => a.type === type), start = pl.length + 1;
+    list.forEach(a => { const g = o => (o[key].find(r => r.a.id === a.id) || { v: 0 }).v; pl.push([`${a.account_number} ${a.name}`, n(g(c)), n(g(p))]); });
+    const end = pl.length, row = pl.length + 1, tot = key === 'inc' ? 'ti' : 'te';
+    pl.push([`Total ${label.toLowerCase()}`, list.length ? fm(`SUM(B${start}:B${end})`, c[tot]) : n(0), list.length ? fm(`SUM(C${start}:C${end})`, p[tot]) : n(0)]); return row;
+  };
+  const rRev = section('Revenue', 'Income', 'inc'), rExp = section('Expenses', 'Expense', 'exp');
+  pl.push([], ['Net profit', fm(`B${rRev}-B${rExp}`, c.net), fm(`C${rRev}-C${rExp}`, p.net)], [], ['Accrual basis, from the firm ledger. Sales tax collected is not revenue.']);
+  XLSX.utils.book_append_sheet(wb, sheet(pl, [38, 18, 18]), 'Profit & Loss');
+  // Balance Sheet
+  const b = fbBS(f.to), bs = [[firm], ['Balance Sheet'], ['As of ' + f.to], [], ['Account', f.to]];
+  const bsec = (label, list, total) => { bs.push([label]); const s = bs.length + 1; list.forEach(x => bs.push([x.name, n(x.v)])); const e = bs.length, r = bs.length + 1; bs.push([`Total ${label.toLowerCase()}`, list.length ? fm(`SUM(B${s}:B${e})`, total) : n(0)]); return r; };
+  const rA = bsec('Assets', b.assets, b.ta), rL = bsec('Liabilities', b.liab, b.tl), rE = bsec('Equity', b.eq, b.te);
+  bs.push([], ['Total liabilities and equity', fm(`B${rL}+B${rE}`, b.tl + b.te)], ['Check: assets minus liabilities and equity (should be 0)', fm(`B${rA}-B${rL}-B${rE}`, b.diff)]);
+  XLSX.utils.book_append_sheet(wb, sheet(bs, [52, 18]), 'Balance Sheet');
+  // Trial Balance
+  const tb = [[firm], ['Trial Balance'], ['As of ' + f.to], [], ['Account', 'Type', 'Debit', 'Credit']];
+  const trows = f.accts.map(a => ({ a, net: fbR2(fbNet(a, null, f.to)) })).filter(x => Math.abs(x.net) >= 0.005);
+  trows.forEach(x => tb.push([`${x.a.account_number} ${x.a.name}`, x.a.type, x.net > 0 ? n(x.net) : '', x.net < 0 ? n(-x.net) : '']));
+  const L = Math.max(trows.length + 5, 6);
+  tb.push(['Total', '', fm(`SUM(C6:C${L})`, trows.reduce((s, x) => s + (x.net > 0 ? x.net : 0), 0)), fm(`SUM(D6:D${L})`, trows.reduce((s, x) => s + (x.net < 0 ? -x.net : 0), 0))]);
+  XLSX.utils.book_append_sheet(wb, sheet(tb, [44, 12, 16, 16]), 'Trial Balance');
+  // Monthly
+  const keys = cfoMonthKeys(f.to, 12), mEnd = k => { const [y, m] = k.split('-').map(Number); return cfoYmd(new Date(y, m, 0)); };
+  const mt = [['Month', 'Revenue', 'Expenses', 'Net']];
+  keys.forEach((k, i) => { const r = fbTypeAct('Income', k + '-01', mEnd(k)), e = fbTypeAct('Expense', k + '-01', mEnd(k)); mt.push([cfoMonthLabel(k, true), n(r), n(e), fm(`B${i + 2}-C${i + 2}`, r - e)]); });
+  XLSX.utils.book_append_sheet(wb, sheet(mt, [14, 16, 16, 16]), 'Monthly');
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const url = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a'); a.href = url; a.download = `Firm-Books-${f.from}-to-${f.to}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  showToast('Excel file downloaded. Open it in Excel, or upload it to Google Drive to open in Google Sheets.');
 };
 
 // ── FIRM SNAPSHOT: charts on the staff Dashboard when no client is selected ──
