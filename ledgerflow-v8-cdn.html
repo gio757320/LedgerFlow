@@ -389,7 +389,16 @@ tr:hover td { background: rgba(46,158,107,.04); }
   #sidenav.open { transform: translateX(0); }
   #menu-btn { display: flex !important; }
 }
-#menu-btn { display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px; background: rgba(255,255,255,.12); color: #fff; font-size: 18px; }
+#menu-btn { display: none; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border-radius: 8px; background: rgba(255,255,255,.12); color: #fff; font-size: 22px; }
+/* Phones: only the menu button, the client list and Sign out fit in the top bar (logo and name are in the menu / My profile) */
+@media (max-width: 600px) {
+  #topbar { padding: 0 12px; gap: 10px; }
+  #topbar-logo, #topbar-user, #topbar-role-badge, #topbar-client-badge, #topbar-scope-wrap > span { display: none !important; }
+  #topbar-scope-wrap:not([hidden]) { flex: 1 1 auto; min-width: 0; margin-left: 0 !important; }
+  #topbar-client-select { width: 100%; min-width: 0; max-width: none !important; }
+  #topbar-right { flex: none; margin-left: 0; }
+  #logout-btn { white-space: nowrap; font-size: 13px; opacity: .9; padding: 10px 4px; }
+}
 
 /* ── RouteWorth packages ─────────────────────────────────────── */
 .rw-pkg { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 12px; }
@@ -5900,6 +5909,9 @@ async function renderClientPortalDashboard(container) {
       line_items: lineItems, subtotal, tax_rate: taxRate, tax_amount: taxAmt, total: subtotal + taxAmt,
       updated_at: new Date().toISOString()
     };
+    const paidFields = await invoicePaidFields(c.id, payload.status, existingId, null, payload.invoice_number);
+    if (!paidFields) return;
+    Object.assign(payload, paidFields);
     const { data: savedInv, error } = existingId
       ? await sb.from('client_invoices').update(payload).eq('id', existingId).select().single()
       : await sb.from('client_invoices').insert(payload).select().single();
@@ -10795,6 +10807,20 @@ window.openClientEditInvoiceModal = async function(id) {
 window.markClientInvoicePaid = async function(id) {
   if (await payInvoiceAsk(id)) renderClientInvoices(document.getElementById('screen-container'));
 };
+// For the invoice forms: when the invoice is being saved as Paid for the first time, ask where the money went.
+// Returns the extra fields to save ({} when nothing to ask), or null when the person cancelled or it could not be read.
+async function invoicePaidFields(clientId, status, existingId, payMethod, number) {
+  if (status !== 'paid') return {};
+  if (existingId) {
+    const { data: prev, error } = await sb.from('client_invoices').select('status').eq('id', existingId).single();
+    if (error || !prev) { alert('Could not check the invoice. Please try again.'); return null; }
+    if (prev.status === 'paid') return {};
+  }
+  const ask = await bizAskDeposit(clientId, payMethod, 'Mark invoice ' + (number || '') + ' as paid');
+  if (!ask) return null;
+  try { return { paid_at: new Date().toISOString(), deposit_account_id: await bizResolveDeposit(ask.value, clientId) }; }
+  catch (e) { alert(e.message); return null; }
+}
 // Marks a client's invoice paid. Always asks where the money went, so the bank line can find it. True when it was marked.
 async function payInvoiceAsk(id) {
   const { data: cur } = await sb.from('client_invoices').select('client_id,payment_method,status,invoice_number').eq('id', id).single();
@@ -10951,26 +10977,15 @@ window.saveCIInvoice = async function(existingId) {
     line_items:     items
   };
 
+  // A paid invoice counts as income by itself (Transactions + dashboard), so no separate income entry is created.
+  const paidFields = await invoicePaidFields(clientId, payload.status, existingId, payload.payment_method, invoiceNum);
+  if (!paidFields) return; // cancelled: the form stays open, nothing is saved
+  Object.assign(payload, paidFields);
+
   let savedError;
   if (existingId) {
-    // Check if status changed TO paid so we can auto-create income
-    const { data: prevInv } = await sb.from('client_invoices').select('status').eq('id', existingId).single();
     const { error } = await sb.from('client_invoices').update(payload).eq('id', existingId);
     savedError = error;
-    if (!error && payload.status === 'paid' && prevInv?.status !== 'paid') {
-      await sb.from('income').insert({
-        client_id:    payload.client_id,
-        income_date:  payload.issue_date || new Date().toISOString().slice(0,10),
-        source:       payload.customer_name || 'Invoice ' + (payload.invoice_number || ''),
-        category:     'Service Revenue',
-        amount:       payload.total,
-        payment_method: payload.payment_method || null,
-        reference:    payload.invoice_number || null,
-        notes:        'Auto-recorded from Invoice ' + (payload.invoice_number || existingId),
-        status:       'pending',
-        entered_by_role: STATE.isStaff ? 'staff' : 'client'
-      });
-    }
   } else {
     const { error } = await sb.from('client_invoices').insert(payload);
     savedError = error;
@@ -16103,6 +16118,9 @@ function openEditAdminInvoiceModal(inv, container) {
       updated_at: new Date().toISOString(),
     };
 
+    const paidFields = await invoicePaidFields(inv.client_id, payload.status, inv.id, inv.payment_method, payload.invoice_number);
+    if (!paidFields) { saveBtn.disabled = false; saveBtn.textContent = 'Save Changes'; return; }
+    Object.assign(payload, paidFields);
     const { error } = await sb.from('client_invoices').update(payload).eq('id', inv.id);
     if (error) { errEl.textContent = error.message; saveBtn.disabled = false; saveBtn.textContent = 'Save Changes'; return; }
     closeModal('edit-adm-inv-backdrop');
@@ -16358,6 +16376,9 @@ function openNewAdminInvoiceModal() {
       invoice_number: num || null,
       status,
     };
+    const paidFields = await invoicePaidFields(clientId, status, null, null, num);
+    if (!paidFields) { saveBtn.disabled = false; saveBtn.textContent = 'Create Invoice'; return; }
+    Object.assign(payload, paidFields);
     const { error } = await sb.from('client_invoices').insert(payload);
     if (error) {
       errEl.textContent = error.message;
