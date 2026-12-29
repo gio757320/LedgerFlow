@@ -7976,7 +7976,7 @@ async function fcMount(container) {
   const q = async build => { try { return await bizFetchAll(build); } catch (_) { return []; } };
   const [returns, invs] = await Promise.all([
     q(() => sb.from('tax_returns').select('id,client_id,tax_year,status').order('id')),
-    q(() => sb.from('invoices').select('id,amount,status,due_date,paid_date').order('id'))
+    q(() => sb.from('client_billing').select('id,amount,status,due_date,paid_at').order('id'))
   ]);
   const host = document.getElementById('fc-wrap'); if (!host) return;
   const known = new Set((STATE.clientRows || []).map(r => r.id));
@@ -8000,15 +8000,15 @@ async function fcMount(container) {
   const retCard = bizCard('Tax returns', ty ? `Tax year ${ty} · ${filed} of ${retTotal} filed` : '', retRows.length ? fcBarList(retRows, cnt) : bizEmpty('No tax returns yet.'));
 
   // 3. Firm collections by month
-  const paid = invs.filter(i => i.paid_date && !['void'].includes(String(i.status || '').toLowerCase()));
-  const cur = bizMonthly(paid, 'paid_date', 'amount', Y), prev = bizMonthly(paid, 'paid_date', 'amount', Y - 1);
+  const paid = invs.filter(i => i.paid_at && !['void'].includes(String(i.status || '').toLowerCase()));
+  const cur = bizMonthly(paid, 'paid_at', 'amount', Y), prev = bizMonthly(paid, 'paid_at', 'amount', Y - 1);
   const totC = cur.reduce((s, v) => s + v, 0), totP = prev.reduce((s, v) => s + v, 0);
   const chart = bizBars([{ name: String(Y - 1), color: BIZ_C.prev, values: prev }, { name: String(Y), color: BIZ_C.income, values: cur }], `Firm invoices collected by month, ${Y - 1} and ${Y}`);
   const collCard = bizCard('Firm invoices collected', `Paid per month · ${Y}: <b style="color:${BIZ_C.ink}">${bizMoney(totC)}</b>${totP ? ` · ${Y - 1}: ${bizMoney(totP)}` : ''}`,
     (totC + totP) > 0 ? bizLegend([{ name: String(Y - 1), color: BIZ_C.prev }, { name: String(Y), color: BIZ_C.income }]) + chart : bizEmpty('No firm invoices paid yet.'), true);
 
   // 4. Unpaid firm invoices by age
-  const open = invs.filter(i => !i.paid_date && !['paid', 'void', 'draft'].includes(String(i.status || '').toLowerCase()));
+  const open = invs.filter(i => !i.paid_at && !['paid', 'void', 'draft'].includes(String(i.status || '').toLowerCase()));
   const bucket = [{ name: 'Not due yet', value: 0, color: BIZ_C.income }, { name: '1–30 days late', value: 0, color: '#c9963a' }, { name: '31–60 days late', value: 0, color: BIZ_C.expense }, { name: 'Over 60 days late', value: 0, color: '#d94f4f' }];
   open.forEach(i => {
     const a = parseFloat(i.amount || 0), late = i.due_date ? bizDayDiff(today, i.due_date) : 0;
@@ -8610,7 +8610,7 @@ async function calLoad() {
     safe(scope(sb.from('expenses').select('id,client_id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('client_invoices').select('id,client_id,customer_name,total,due_date,status').eq('status', 'sent').not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     safe(scope(sb.from('client_tasks').select('id,client_id,title,due_date').eq('completed', false).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
-    safe(scope(sb.from('invoices').select('id,client_id,invoice_number,amount,due_date,status,paid_date').is('paid_date', null).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
+    safe(scope(sb.from('client_billing').select('id,client_id,invoice_number,amount,due_date,status,paid_at').is('paid_at', null).not('due_date', 'is', null).gte('due_date', from).lte('due_date', to)).limit(1000)),
     closeOk ? sb.rpc('firm_close_queue', { p_period: period }).then(r => r.data || [], () => []) : Promise.resolve([]),
     staffAll ? safe(sb.from('firm_expenses').select('id,merchant,amount,due_date').not('due_date', 'is', null).is('paid_at', null).gte('due_date', from).lte('due_date', to).limit(1000)) : Promise.resolve([]),
     staffAll ? safe(sb.from('firm_staff').select('id,email,full_name,birth_date').not('birth_date', 'is', null)) : Promise.resolve([])
